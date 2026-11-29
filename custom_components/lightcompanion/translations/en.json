@@ -74,7 +74,8 @@
       "fields": {
         "area_id": { "name": "Area", "description": "Area whose lights are controlled." },
         "text": { "name": "Text", "description": "What the lights should do." },
-        "language": { "name": "Language", "description": "Language of the reply." }
+        "language": { "name": "Language", "description": "Language of the reply." },
+        "conversation_id": { "name": "Conversation ID", "description": "Optional. Calls with the same ID remember the last messages for half an hour, so follow-ups such as 'brighter' work." }
       }
     },
     "stop": {

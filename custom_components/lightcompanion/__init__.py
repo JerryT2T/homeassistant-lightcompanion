@@ -30,6 +30,7 @@ CHAT_SCHEMA = vol.Schema(
         vol.Required("area_id"): cv.string,
         vol.Required("text"): vol.All(cv.string, vol.Length(min=1, max=2000)),
         vol.Optional("language"): cv.string,
+        vol.Optional("conversation_id"): vol.All(cv.string, vol.Length(min=1, max=100)),
     }
 )
 STOP_SCHEMA = vol.Schema({vol.Required("area_id"): cv.string})
@@ -63,8 +64,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _chat(call: ServiceCall) -> dict:
         data = _loaded_data(hass)
         try:
+            conversation = call.data.get("conversation_id")
             result = await data.planner.async_chat(
-                call.data["area_id"], call.data["text"], call.data.get("language")
+                call.data["area_id"],
+                call.data["text"],
+                call.data.get("language"),
+                conversation=f"id:{conversation}" if conversation else None,
             )
         except HomeAssistantError:
             raise

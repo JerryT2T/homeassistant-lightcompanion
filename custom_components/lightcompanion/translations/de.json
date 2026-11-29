@@ -74,7 +74,8 @@
       "fields": {
         "area_id": { "name": "Bereich", "description": "Bereich, dessen Lichter gesteuert werden." },
         "text": { "name": "Text", "description": "Was die Lichter tun sollen." },
-        "language": { "name": "Sprache", "description": "Sprache der Antwort." }
+        "language": { "name": "Sprache", "description": "Sprache der Antwort." },
+        "conversation_id": { "name": "Konversations-ID", "description": "Optional. Aufrufe mit derselben ID merken sich die letzten Nachrichten für eine halbe Stunde, sodass Folgewünsche wie 'heller' funktionieren." }
       }
     },
     "stop": {

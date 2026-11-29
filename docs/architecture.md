@@ -471,3 +471,97 @@ cleaning mode, presence sensors, Hue groups, aquarium lights); all generic.
 * BPM chain in `music.py`: Music Assistant `music/tracks/get` →
   `audio_metadata.bpm` (re-polled while missing) → ReccoBeats by ISRC →
   Deezer `track/isrc:`; never LLM-guessed.
+
+## Addendum C — conversational chat (1.3)
+
+Supersedes the room selection of 1.2 and the "unknown target → error" rule above.
+
+* **Entry points** (`planner.py`): `Planner.async_converse(text, language, *,
+  area_id=None, conversation=None)` is the card's chat; `area_id` is only a hint.
+  `Planner.async_chat(area_id, ...)` (service) pins the room. Both run
+  `_converse` → `_chat`: build the scene, one AI call, `_outcome` (rooms +
+  per-room plans), `_apply_plans`, then one memory turn.
+* **Memory** (`memory.py`, pure): `ConversationStore` keeps up to 8 turns per
+  key in RAM, forgotten after 30 min without a turn. WebSocket key:
+  `conversation_id`, else `user:<user id>:<card room>`. `Planner.history()`,
+  `.last_rooms()`, `.reset()` serve `lightcompanion/history` and
+  `lightcompanion/reset`.
+* **Context** (`context.py`): `HomeContext` (local time, weekday, part of day,
+  season, sun, weather of the first usable `weather` entity), `RoomFacts`
+  (lights on, average brightness, lux from illuminance sensors, presence from
+  motion/occupancy sensors), `LightState`, `Floor`. Read-only; every reader is
+  wrapped by the planner so a failing one only removes its line from the prompt.
+* **Prompt** (`prompt.py`): `build_chat_instructions` carries rules (decide,
+  ask, follow-ups, actions, time limits, brightness reasoning, rooms, lights),
+  the home line, floors, the room list with live facts and the owner's
+  `room_notes`, the card room or the fixed rooms, light lists with live state,
+  the conversation, the request. Light lists cover every room while the home
+  has at most `MAX_AUTO_LIGHTS` lights, else the rooms in play.
+* **Plan contract** (`plan.py`): `action` gains `"off"`; new fields
+  `off_targets` (lights an `apply` plan switches off) and `duration_min`.
+  Routing fields of the answer: `rooms`, `room_overrides` (`{room: partial
+  plan}`) and `suggestions` (tap answers to a question).
+  `repair_raw_plan(raw, lights, inherit=...)` runs before `validate_plan`:
+  action aliases, numbers out of text, clamping, color names and other color
+  forms, light names and ids without domain, unsupported native effects
+  dropped, an `apply` without color keeps the running look. Unknown lights are
+  dropped; a plan whose named `targets` all vanish is rejected (an emptied list
+  would mean "all lights"). `validate_plan` stays the strict gate.
+* **Structure** (``prompt.plan_structure``): every field is required and has a
+  neutral value (``[]``, ``"{}"``, ``0``, ``false``); ``native_effects`` and
+  ``room_overrides`` are text fields holding a JSON object. Measured against the
+  Anthropic AI Task: the earlier structure with 14+ optional fields needed about
+  40 s on first use or was refused ("Schema is too complex"), and free-form
+  object fields always came back as ``{}``; the required form answers in 2-5 s.
+  Keep new fields required.
+* **Correction attempt**: a rejected answer, or an `invalid_json`/`no_answer`
+  provider error, is asked for once more with the reason appended, if the AI
+  budget allows. Then `invalid_plan` and nothing is executed.
+* **Rooms**: the AI's `rooms`, plus rooms of lights it named and rooms in
+  `room_overrides`; without any: rooms matched in the text, else the rooms of
+  the conversation, else the card room. Still none while it wants to act → a
+  question with the room names as `suggestions` (no error).
+* **Engine** (`engine.py`): units of `off_targets` / an `off` plan are switched
+  off and never animated; `status()` adds `action`, `until`,
+  `brightness_pct`, `color_temp_kelvin`; `current(area_id)` returns the
+  playing plan. A plan with `duration_min` arms a timer: on expiry the area
+  returns to the plan it replaced (`_Run.resume`; lights only the timed plan
+  drove are restored from their snapshot) or, without one, stops with restore
+  (`reason: "timer"`). A new plan without duration cancels the limit; a music
+  re-plan inherits it. Timers and snapshots live in RAM only.
+* **Planner ↔ engine**: the planner listens to the engine and follows what it
+  ends or brings back (plan memory, music follow). Music re-plans keep
+  `targets`, `special_targets` and `off_targets` of the running plan.
+* **WebSocket**: `lightcompanion/chat` takes `text`, optional `area_id` (card
+  room hint), `language`, `conversation_id`; `area_ids` of cards before 1.3 is
+  still accepted as default rooms. Result adds `suggestions`.
+  `lightcompanion/history` → `{"turns": [...], "areas": [...]}`,
+  `lightcompanion/reset` → `{}`.
+* **Settings**: `room_notes` (`area_id -> text`, max 400 chars).
+* **Card**: no room chips. The orb shows the rooms the chat last acted on, else
+  the card room, else the rooms with a running plan, else the whole home.
+  Status pills per room with remaining time; tap answers under a question;
+  "New chat"; room notes in the settings dialog.
+
+## Addendum D — places without lights and the home layout (1.3.1)
+
+* **Other areas** (`planner._other_areas`): every HA area that is not in the room
+  list (no controllable light) goes into the prompt as context: id, name,
+  aliases, floor, active media players. Their ids are never valid in `rooms`.
+  Areas of this kind that the message names (`match_rooms`) get one extra line
+  telling the AI to choose the rooms that light the place.
+* **Home layout** (`settings.home_layout`, max 3000 chars): the owner's free text
+  on how the rooms connect. It travels as `<home_layout>` (data, not
+  instructions; line breaks kept, angle brackets replaced).
+* **Rules** (`prompt.ROOM_RULES`, `CHAT_RULES`): a place that is not in the room
+  list is associated with listed rooms (layout, floor, role, aliases, media)
+  instead of being refused; the AI acts on a clear best fit and names the rooms,
+  and asks only between unrelated candidates, with those as `suggestions`. A
+  message that adds another detail to an open question is combined, not asked
+  again. Past turns show what was `offered`. A place the layout builds from
+  several rooms means all of them; rooms it calls background get a softer
+  version through `room_overrides` or are left out for focused or dark wishes.
+  Places named by activity ("where I sleep") are resolved by the AI.
+* **Dry run**: `lightcompanion/chat` accepts `dry_run: true`: the answer is
+  planned, validated and remembered, but no light is touched (`applied` stays
+  false, `plan` and `areas` show what would happen).

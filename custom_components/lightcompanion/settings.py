@@ -20,10 +20,12 @@ from .const import (
     CONF_EXCLUDE_KEYWORDS,
     CONF_EXCLUDE_LABEL,
     CONF_EXCLUDED_LIGHTS,
+    CONF_HOME_LAYOUT,
     CONF_LIGHT_RATE,
     CONF_LLM_PROVIDER,
     CONF_MODEL,
     CONF_PLAYER_OVERRIDES,
+    CONF_ROOM_NOTES,
     CONF_SHOW_PANEL,
     CONF_SPECIAL_LIGHTS,
     DEFAULT_AI_CALLS_PER_HOUR,
@@ -36,7 +38,9 @@ from .const import (
     KEY_PROVIDERS,
     LLM_PROVIDERS,
     MAX_AI_CALLS_PER_HOUR,
+    MAX_HOME_LAYOUT,
     MAX_LIGHT_RATE,
+    MAX_ROOM_NOTE,
     MAX_SPECIAL_NOTE,
     MIN_AI_CALLS_PER_HOUR,
     MIN_LIGHT_RATE,
@@ -93,6 +97,12 @@ OPTIONS_SCHEMA = vol.Schema(
                 str, vol.Length(max=MAX_SPECIAL_NOTE)
             )
         },
+        # Room notes: area id -> what the AI should know about the room (size, character).
+        vol.Optional(CONF_ROOM_NOTES): {
+            vol.All(str, vol.Length(min=1, max=200)): vol.All(str, vol.Length(max=MAX_ROOM_NOTE))
+        },
+        # How the home is built: which rooms connect, doors, stairs, open spaces.
+        vol.Optional(CONF_HOME_LAYOUT): vol.All(str, vol.Length(max=MAX_HOME_LAYOUT)),
     },
     extra=vol.REMOVE_EXTRA,
 )
@@ -130,6 +140,8 @@ class Settings:
     blocking_entities: tuple[str, ...]
     exclude_label: str
     special_lights: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    room_notes: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    home_layout: str = ""
 
     @classmethod
     def from_options(cls, options: Mapping[str, Any]) -> Settings:
@@ -152,6 +164,8 @@ class Settings:
         overrides = options.get(CONF_PLAYER_OVERRIDES) or {}
         special = options.get(CONF_SPECIAL_LIGHTS)
         special = special if isinstance(special, Mapping) else {}
+        notes = options.get(CONF_ROOM_NOTES)
+        notes = notes if isinstance(notes, Mapping) else {}
         return cls(
             llm_provider=provider,
             ai_task_entity=_opt_str(options.get(CONF_AI_TASK_ENTITY)),
@@ -182,6 +196,14 @@ class Settings:
                     if isinstance(k, str) and k.startswith("light.")
                 }
             ),
+            room_notes=MappingProxyType(
+                {
+                    str(k): str(v).strip()[:MAX_ROOM_NOTE]
+                    for k, v in notes.items()
+                    if isinstance(k, str) and k and str(v or "").strip()
+                }
+            ),
+            home_layout=str(options.get(CONF_HOME_LAYOUT) or "").strip()[:MAX_HOME_LAYOUT],
         )
 
     def public_dict(self) -> dict[str, Any]:
@@ -203,4 +225,6 @@ class Settings:
             CONF_BLOCKING_ENTITIES: list(self.blocking_entities),
             CONF_EXCLUDE_LABEL: self.exclude_label,
             CONF_SPECIAL_LIGHTS: dict(self.special_lights),
+            CONF_ROOM_NOTES: dict(self.room_notes),
+            CONF_HOME_LAYOUT: self.home_layout,
         }

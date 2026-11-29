@@ -131,20 +131,70 @@ def test_chat_target_subset_passed_to_engine():
 @pytest.mark.parametrize(
     "bad",
     [
-        {"action": "apply", "palette": [[999, 0, 0]]},
-        {"action": "apply"},
-        {"action": "explode"},
         {**GOOD, "targets": ["light.ghost"]},
-        {**GOOD, "native_effects": {"light.a": "Rainbow"}},
-        {**GOOD, "intensity": 11},
+        {**GOOD, "targets": "light.ghost"},
+        {"action": "off", "targets": ["light.nope", "light.ghost"]},
     ],
 )
 def test_invalid_plan_applies_nothing(bad):
-    p, _, _, engine, _ = build(bad)
+    """Lights that do not exist are never guessed; the AI gets one chance to correct."""
+    p, _, client, engine, _ = build(bad)
     res = run(p.async_chat("room", "x", "de"))
     assert not res.applied and res.error == "invalid_plan" and res.plan is None
     assert engine.applied == [] and engine.stopped == []
     assert "nichts" in res.reply
+    assert len(client.calls) == 2 and "could not be used" in client.calls[1][1]
+    assert p.status()["ai"]["used"] == 2
+
+
+def test_one_correction_attempt_rescues_a_bad_answer():
+    p, _, client, engine, _ = build({**GOOD, "targets": ["light.ghost"]}, GOOD)
+    res = run(p.async_chat("room", "x", "en"))
+    assert res.applied and res.error is None and len(client.calls) == 2
+    assert engine.applied[0][2] == ["light.a", "light.b"]
+
+
+def test_no_correction_attempt_without_budget():
+    p, _, client, engine, _ = build({**GOOD, "targets": ["light.ghost"]}, GOOD, limit=1)
+    res = run(p.async_chat("room", "x", "en"))
+    assert res.error == "invalid_plan" and len(client.calls) == 1 and engine.applied == []
+
+
+def test_unusable_json_is_asked_for_once_more():
+    p, _, client, engine, _ = build(LLMError("invalid_json"), GOOD)
+    res = run(p.async_chat("room", "x", "en"))
+    assert res.applied and len(client.calls) == 2 and len(engine.applied) == 1
+
+
+@pytest.mark.parametrize(
+    ("sloppy", "check"),
+    [
+        ({"action": "apply", "palette": [[999, 0, 0]]}, lambda pl: pl.palette == ((255, 0, 0),)),
+        ({"action": "apply"}, lambda pl: pl.color_temp_kelvin == 2700 and not pl.palette),
+        ({**GOOD, "action": "turn_on"}, lambda pl: pl.action == "apply"),
+        ({**GOOD, "native_effects": {"light.a": "Rainbow"}}, lambda pl: not pl.native_effects),
+        ({**GOOD, "native_effects": {"light.b": "rainbow"}}, lambda pl: pl.native_effects),
+        ({**GOOD, "intensity": 11}, lambda pl: pl.intensity == 5),
+        ({**GOOD, "brightness_pct": "80 %"}, lambda pl: pl.brightness_pct == 80),
+        ({**GOOD, "palette": ["#f80", "blue"]}, lambda pl: pl.palette[1] == (0, 0, 255)),
+        ({**GOOD, "pattern": "Fade", "tempo": "warp"}, lambda pl: pl.pattern == "breathe"),
+        ({**GOOD, "targets": ["a", "light.ghost"]}, lambda pl: pl.targets == ("light.a",)),
+        ({**GOOD, "follow_music": "false", "party": "yes"}, lambda pl: pl.party),
+    ],
+)
+def test_sloppy_answers_are_repaired_instead_of_rejected(sloppy, check):
+    p, _, client, engine, _ = build(sloppy)
+    res = run(p.async_chat("room", "x", "en"))
+    assert res.applied and res.error is None and len(client.calls) == 1
+    assert check(engine.applied[0][1])
+
+
+def test_brighter_keeps_the_running_look():
+    p, _, _, engine, _ = build(GOOD, {"action": "apply", "brightness_pct": 70, "reply": "Heller."})
+    run(p.async_chat("room", "cozy", "de"))
+    res = run(p.async_chat("room", "heller", "de"))
+    plan = engine.applied[1][1]
+    assert res.applied and plan.palette == ((255, 120, 0),) and plan.brightness_pct == 70
 
 
 def test_strobe_is_capped_without_permission():
@@ -313,12 +363,15 @@ def test_budget_exhausted_keeps_plan_and_reports():
     assert p.status()["ai"] == {"used": 1, "limit": 1}
 
 
-def test_invalid_music_plan_keeps_running_plan():
+def test_invalid_music_plan_keeps_running_plan(monkeypatch):
     async def go():
-        p, hass, _client, engine, mus = build(
-            {**GOOD, "follow_music": True}, {"action": "apply", "palette": [[1, 2]]}
-        )
+        p, hass, _client, engine, mus = build({**GOOD, "follow_music": True}, MUSIC_PLAN)
         await p.async_chat("room", "x", "en")
+
+        def reject(*_args):
+            raise planner_mod.PlanValidationError("nope")
+
+        monkeypatch.setattr(planner_mod, "validate_plan", reject)
         mus.cb(track("u2"))
         await settle(hass)
         return p, engine
@@ -326,6 +379,24 @@ def test_invalid_music_plan_keeps_running_plan():
     p, engine = run(go())
     assert [a[3] for a in engine.applied] == ["chat"]
     assert p.status()["follow"]["room"]["error"] == "invalid_plan"
+
+
+def test_music_replan_keeps_the_lights_of_the_running_plan():
+    async def go():
+        p, hass, _client, engine, mus = build(
+            {**GOOD, "follow_music": True, "targets": ["light.b"]},
+            {"action": "apply", "palette": [[1, 2]], "targets": ["light.a"]},
+        )
+        await p.async_chat("room", "only b follows", "en")
+        mus.cb(track("u2"))
+        await settle(hass)
+        return engine
+
+    engine = run(go())
+    assert [a[3] for a in engine.applied] == ["chat", "music"]
+    _area, plan, ids, _source = engine.applied[1]
+    # The broken color is dropped (the look is kept) and the music cannot widen the lights.
+    assert ids == ["light.b"] and plan.palette == ((255, 120, 0),) and plan.follow_music
 
 
 def test_music_llm_error_is_status_only():
@@ -455,9 +526,10 @@ def test_special_targets_ignore_normal_lights_and_reject_unknown(monkeypatch):
     run(p.async_chat("room", "x", "en"))
     assert engine.applied[0][2] == ["light.a"]
 
+    # An opt-in light that does not exist is dropped; it can never widen the plan.
     p, _, _, engine, _ = build({**GOOD, "special_targets": ["light.ghost"]})
     res = run(p.async_chat("room", "x", "en"))
-    assert res.error == "invalid_plan" and engine.applied == []
+    assert res.error is None and engine.applied[0][2] == ["light.a", "light.b"]
 
 
 def test_media_context_reaches_the_prompt():
@@ -504,10 +576,10 @@ def test_selected_rooms_get_one_plan_with_one_ai_call(home):
     assert applied_map(engine) == {"cinema": ["light.c1"], "kitchen": ["light.k1"]}
     assert len(client.calls) == 1 and p.status()["ai"]["used"] == 1
     text, schema = client.calls[0][1], client.calls[0][2]
-    assert "rooms" in schema
-    assert "Rooms selected in the app: cinema (Heimkino), kitchen (Küche)" in text
-    assert "=== Room cinema" in text and "=== Room kitchen" in text
-    assert "=== Room bath" not in text and '"id":"bath"' in text
+    assert "rooms" in schema and "room_overrides" in schema and "duration_min" in schema
+    assert "Room of the card this chat runs in: cinema (Heimkino), kitchen (Küche)" in text
+    assert all(f"=== Room {a}" in text for a in ("cinema", "kitchen", "bath"))
+    assert '"id":"bath","name":"Badezimmer","lights":1' in text
 
 
 def test_room_named_in_text_wins_over_selection(home):
@@ -518,7 +590,8 @@ def test_room_named_in_text_wins_over_selection(home):
     assert "=== Room kitchen" in client.calls[0][1]
 
 
-def test_ai_may_answer_with_room_names_and_pick_unlisted_rooms(home):
+def test_ai_may_answer_with_room_names_and_pick_unlisted_rooms(home, monkeypatch):
+    monkeypatch.setattr(planner_mod, "MAX_AUTO_LIGHTS", 0)  # a big home: only rooms in play
     p, _, client, engine, _ = build({**GOOD, "rooms": ["Badezimmer", "attic"]})
     res = run(p.async_chat_rooms(["cinema"], "da wo ich dusche", "de"))
     assert "=== Room bath" not in client.calls[0][1]
@@ -529,7 +602,7 @@ def test_no_selection_lets_the_ai_choose_from_all_rooms(home):
     p, _, client, engine, _ = build({**GOOD, "rooms": ["cinema"]})
     res = run(p.async_chat_rooms([], "kino gemütlich", "de"))
     text = client.calls[0][1]
-    assert "Rooms selected in the app: none" in text
+    assert "Room of the card this chat runs in: none" in text
     assert all(f"=== Room {a}" in text for a in ("cinema", "kitchen", "bath"))
     assert res.areas == ("cinema",) and list(applied_map(engine)) == ["cinema"]
 
@@ -538,9 +611,12 @@ def test_no_room_found_changes_nothing(home):
     p, _, _, engine, _ = build({"action": "none", "reply": "Welcher Raum?"})
     res = run(p.async_chat_rooms([], "gemütlich", "de"))
     assert res.reply == "Welcher Raum?" and not res.applied and res.error is None
+    # The AI wants to act but no room can be worked out: ask, with the rooms to tap.
     p, _, _, engine, _ = build(GOOD)
     res = run(p.async_chat_rooms([], "gemütlich", "de"))
-    assert res.error == "no_room" and engine.applied == []
+    assert res.error is None and not res.applied and engine.applied == []
+    assert res.reply == "Welchen Raum meinst du?"
+    assert res.suggestions == ("Heimkino", "Küche", "Badezimmer")
 
 
 def test_targets_are_split_per_room_and_listed_rooms_without_targets_are_skipped(home):
@@ -561,8 +637,12 @@ def test_special_light_in_one_of_several_rooms(home):
     }
 
 
-def test_unknown_light_rejects_the_whole_multi_room_plan(home):
+def test_unknown_light_is_dropped_and_never_widens_the_plan(home):
     p, _, _, engine, _ = build({**GOOD, "targets": ["light.c1", "light.ghost"]})
+    res = run(p.async_chat_rooms(["cinema", "kitchen"], "x", "de"))
+    assert res.error is None and applied_map(engine) == {"cinema": ["light.c1"]}
+
+    p, _, _, engine, _ = build({**GOOD, "targets": ["light.ghost"]})
     res = run(p.async_chat_rooms(["cinema", "kitchen"], "x", "de"))
     assert res.error == "invalid_plan" and engine.applied == []
 
@@ -579,3 +659,270 @@ def test_follow_music_is_tracked_per_room(home):
     mus.current = track("u1")
     run(p.async_chat_rooms(["cinema", "kitchen"], "folge der Musik", "de"))
     assert set(p.status()["follow"]) == {"cinema", "kitchen"}
+
+
+# --- conversation memory, questions, context ---
+
+
+def test_follow_up_sees_the_conversation_and_keeps_the_rooms(home):
+    p, _, client, engine, _ = build(
+        {**GOOD, "rooms": ["kitchen"], "reply": "Küche ist gemütlich."},
+        {"action": "apply", "brightness_pct": 90, "reply": "Heller."},
+    )
+    run(p.async_converse("Küche gemütlich", "de", conversation="c1"))
+    res = run(p.async_converse("heller", "de", conversation="c1"))
+    assert res.applied and res.areas == ("kitchen",)
+    text = client.calls[1][1]
+    assert "Conversation so far" in text and '"user":"Küche gemütlich"' in text
+    assert '"you":"Küche ist gemütlich."' in text and '"rooms":["kitchen"]' in text
+    assert '"did":"apply breathe palette #ff7800 40 %"' in text and '"result":"applied"' in text
+    assert "Conversation so far" not in client.calls[0][1]
+    # "brighter" without a color keeps the look that is running in the kitchen.
+    assert engine.applied[1][1].palette == ((255, 120, 0),)
+    assert engine.applied[1][1].brightness_pct == 90
+
+
+def test_conversations_do_not_leak_into_each_other_and_can_be_reset(home):
+    p, _, client, _, _ = build({**GOOD, "rooms": ["kitchen"]})
+    run(p.async_converse("Küche gemütlich", "de", conversation="c1"))
+    run(p.async_converse("und jetzt?", "de", conversation="c2"))
+    assert "Küche gemütlich" not in client.calls[1][1].split("<user_request>")[0]
+    assert [t["user"] for t in p.history("c1")] == ["Küche gemütlich"]
+    assert p.last_rooms("c1") == ("kitchen",)
+    p.reset("c1")
+    assert p.history("c1") == [] and p.last_rooms("c1") == ()
+    run(p.async_converse("x", "de"))  # no conversation: nothing is remembered
+    assert p.history(None) == []
+
+
+def test_question_with_tap_answers_then_the_answer_is_combined(home):
+    p, _, client, engine, _ = build(
+        {"action": "none", "reply": "Wo denn?", "suggestions": ["Küche", "Heimkino", "Küche"]},
+        {**GOOD, "rooms": ["kitchen"]},
+    )
+    res = run(p.async_converse("mach es gemütlich", "de", conversation="c"))
+    assert not res.applied and res.error is None and res.reply == "Wo denn?"
+    assert res.suggestions == ("Küche", "Heimkino") and engine.applied == []
+    assert p.history("c")[0]["outcome"] == "asked"
+    res = run(p.async_converse("Küche", "de", conversation="c"))
+    assert res.applied and res.areas == ("kitchen",)
+    text = client.calls[1][1]
+    assert '"user":"mach es gemütlich","you":"Wo denn?"' in text
+    # The AI sees what it offered, so a tap answer or another detail can be combined.
+    assert '"offered":["Küche","Heimkino"],"result":"asked"' in text
+
+
+# --- places without lights, home layout, dry run ---
+
+
+def test_place_without_lights_is_described_with_the_layout(home, monkeypatch):
+    living = Room("livingroom", "Wohnzimmer", floor="Erdgeschoss")
+    monkeypatch.setattr(planner_mod, "_other_areas", lambda hass, known: [living])
+    p, _, client, _, mus = build(
+        {**GOOD, "rooms": ["cinema"], "duration_min": 60},
+        home_layout="Heimkino, Esszimmer und Küche sind <ein> offener Raum.\n\nTreppe im Flur.",
+    )
+    mus.media_context = lambda area: (
+        [{"name": "Nest", "state": "playing"}] if area == "livingroom" else []
+    )
+    res = run(p.async_converse("ich mache yoga im wohnzimmer", "de", conversation="c"))
+    assert res.applied and res.areas == ("cinema",)
+    text = client.calls[0][1]
+    assert (
+        '{"id":"livingroom","name":"Wohnzimmer","floor":"Erdgeschoss","media":["Nest: playing"]}'
+        in text
+    )
+    # Line breaks of the owner's text stay; markup that could close the tag does not.
+    assert (
+        "<home_layout>\nHeimkino, Esszimmer und Küche sind (ein) offener Raum.\n"
+        "Treppe im Flur.\n</home_layout>" in text
+    )
+    assert "The request names Wohnzimmer: no lights of its own there." in text
+    assert "Never answer that it does not exist or cannot be found." in text
+    # Places made of several rooms, background rooms and places named by activity.
+    assert "Rooms the layout calls background" in text and '"where I sleep" is the bedroom' in text
+
+
+def test_place_without_lights_is_never_a_target(home, monkeypatch):
+    living = Room("livingroom", "Wohnzimmer")
+    monkeypatch.setattr(planner_mod, "_other_areas", lambda hass, known: [living])
+    p, _, client, engine, _ = build({**GOOD, "rooms": ["livingroom"]})
+    res = run(p.async_converse("wohnzimmer hell", "de"))
+    assert not res.applied and engine.applied == [] and res.error is None
+    assert res.suggestions == ("Heimkino", "Küche", "Badezimmer")
+    # Without such places and without a layout the prompt carries neither block.
+    monkeypatch.setattr(planner_mod, "_other_areas", lambda hass, known: [])
+    client.responses = [{**GOOD, "rooms": ["kitchen"]}]
+    run(p.async_converse("küche hell", "de"))
+    assert "Areas without lights you can control" not in client.calls[-1][1]
+    assert "<home_layout>\n" not in client.calls[-1][1]
+
+
+def test_dry_run_plans_and_remembers_without_touching_lights(home):
+    p, _, _, engine, _ = build({**GOOD, "rooms": ["kitchen"], "duration_min": 60})
+    res = run(p.async_converse("küche gemütlich", "de", conversation="c", dry_run=True))
+    assert not res.applied and res.error is None and res.areas == ("kitchen",)
+    assert res.plan["action"] == "apply" and res.plan["duration_min"] == 60
+    assert engine.applied == []
+    turn = p.history("c")[0]
+    assert turn["rooms"] == ["kitchen"] and "kitchen: apply" in turn["did"]
+
+
+def test_failures_are_remembered_so_again_works():
+    p, _, client, _, _ = build(LLMError("timeout"), GOOD)
+    run(p.async_chat("room", "party", "en", conversation="c"))
+    client.responses = [GOOD]
+    run(p.async_chat("room", "again", "en", conversation="c"))
+    assert '"user":"party"' in client.calls[-1][1] and '"result":"failed"' in client.calls[-1][1]
+
+
+def test_rooms_may_differ_from_the_shared_plan(home):
+    p, _, _, engine, _ = build(
+        {
+            **GOOD,
+            "rooms": ["cinema", "kitchen"],
+            "room_overrides": {
+                "Küche": {"brightness_pct": 100, "color_temp_kelvin": 4000, "pattern": "static"},
+                "bath": {"action": "off"},
+                "attic": {"action": "off"},
+            },
+        }
+    )
+    res = run(p.async_converse("Kino gemütlich, Küche hell, Bad aus", "de", conversation="c"))
+    plans = {area: plan for area, plan, _ids, _source in engine.applied}
+    assert res.areas == ("cinema", "kitchen", "bath")
+    assert plans["cinema"].palette == ((255, 120, 0),) and plans["cinema"].brightness_pct == 40
+    assert plans["kitchen"].color_temp_kelvin == 4000 and plans["kitchen"].palette == ()
+    assert plans["kitchen"].brightness_pct == 100 and plans["kitchen"].pattern == "static"
+    assert plans["bath"].action == "off"
+    did = p.history("c")[0]["did"]
+    assert "cinema: apply breathe" in did and "kitchen: apply static 4000 K 100 %" in did
+    assert "bath: off" in did
+
+
+def test_off_and_off_targets_and_duration_reach_the_engine():
+    p, _, _, engine, _ = build({"action": "off", "reply": "Aus."})
+    res = run(p.async_chat("room", "Licht aus", "de"))
+    _area, plan, ids, _source = engine.applied[0]
+    assert res.applied and plan.action == "off" and ids == ["light.a", "light.b"]
+
+    p, _, _, engine, _ = build(
+        {**GOOD, "targets": ["light.a"], "off_targets": ["light.b"], "duration_min": 20}
+    )
+    res = run(p.async_chat("room", "nur a, Rest aus, 20 Minuten", "de"))
+    _area, plan, ids, _source = engine.applied[0]
+    assert ids == ["light.a", "light.b"] and plan.off_targets == ("light.b",)
+    assert plan.duration_min == 20.0 and res.plan["duration_min"] == 20.0
+
+
+def test_a_named_light_brings_its_room_and_the_card_room_is_left_alone(home):
+    p, _, _, engine, _ = build({**GOOD, "targets": ["light.k1"]})
+    res = run(p.async_converse("die Küchenlampe rot", "de", area_id="cinema"))
+    assert res.areas == ("kitchen",) and applied_map(engine) == {"kitchen": ["light.k1"]}
+
+
+def test_card_room_is_only_the_default(home):
+    p, _, client, _, _ = build(GOOD, {**GOOD, "rooms": ["bath"]})
+    res = run(p.async_converse("gemütlich", "de", area_id="cinema"))
+    assert res.areas == ("cinema",)
+    assert "Room of the card this chat runs in: cinema (Heimkino)" in client.calls[0][1]
+    res = run(p.async_converse("im Bad auch", "de", area_id="cinema"))
+    assert res.areas == ("bath",)
+
+
+def test_lights_off_in_another_room_of_a_targeted_plan(home):
+    p, _, _, engine, _ = build(
+        {**GOOD, "rooms": ["cinema", "kitchen"], "targets": ["light.c1"], "off_targets": ["k1"]}
+    )
+    run(p.async_converse("Kino an, Küchenlampe aus", "de"))
+    plans = {area: (plan, ids) for area, plan, ids, _source in engine.applied}
+    assert plans["cinema"][1] == ["light.c1"] and plans["cinema"][0].action == "apply"
+    assert plans["kitchen"][1] == ["light.k1"] and plans["kitchen"][0].action == "off"
+
+
+def test_context_notes_and_light_states_reach_the_prompt(monkeypatch):
+    context = imp("context")
+    monkeypatch.setattr(
+        planner_mod,
+        "_home_context",
+        lambda hass: context.HomeContext(
+            "2026-11-28 21:30", "Saturday", "late evening", "autumn", None, "dark", "rainy"
+        ),
+    )
+    monkeypatch.setattr(
+        planner_mod,
+        "_room_facts",
+        lambda hass, lights: {"room": context.RoomFacts(1, 35, 4.0, True)},
+    )
+    p, hass, client, _, _ = build(room_notes={"room": "Groß, nur zwei Lampen"})
+    hass.states.data["light.a"] = FakeState("on", {"brightness": 128})
+    hass.states.data["light.b"] = FakeState("off")
+    run(p.async_chat("room", "x", "de"))
+    text = client.calls[0][1]
+    assert "Now: Saturday 2026-11-28 21:30, late evening, autumn. Sun: dark." in text
+    assert "Weather outside: rainy." in text
+    assert '"lights":2,"kinds":"2 color","on":1,"brightness_pct":35,"lux":4.0' in text
+    assert '"occupied":true,"note":"Groß, nur zwei Lampen"' in text
+    assert '"now":"on 50%"' in text and '"now":"off"' in text
+    assert "The rooms are fixed for this request: room (Living Room)" in text
+
+
+def test_running_plan_is_part_of_the_room_list():
+    p, _, client, _, _ = build({**GOOD, "duration_min": 30}, GOOD)
+    run(p.async_chat("room", "cozy for 30 min", "en"))
+    run(p.async_chat("room", "and now?", "en"))
+    assert '"light_companion":"apply breathe palette #ff7800 40 % for 30 min"' in client.calls[1][1]
+
+
+class LiveEngine(FakeEngine):
+    """Engine stand-in that can end plans on its own, like the real one."""
+
+    def __init__(self):
+        super().__init__()
+        self.plans = {}
+        self.cb = None
+
+    async def async_apply(self, area_id, plan, lights, *, source):
+        await super().async_apply(area_id, plan, lights, source=source)
+        self.plans[area_id] = plan
+
+    def async_add_listener(self, cb):
+        self.cb = cb
+        return lambda: setattr(self, "cb", None)
+
+    def is_active(self, area_id):
+        return area_id in self.plans
+
+    def current(self, area_id):
+        return self.plans.get(area_id)
+
+    def status(self):
+        return {a: {"until": "2099-01-01T00:00:00+00:00"} for a in self.plans}
+
+
+def test_planner_follows_what_the_engine_ends_or_brings_back():
+    async def go():
+        p, _hass, _client, _engine, mus = build({**GOOD, "follow_music": True}, GOOD)
+        engine = LiveEngine()
+        p._engine = engine
+        await p.async_start()
+        await p.async_chat("room", "follow", "en")
+        assert "room" in p.status()["follow"] and engine.cb is not None
+        text = p._running_text("room")
+        assert "follows music" in text and "min left then back" in text
+        # A timed plan without music replaces it, then the engine brings the first one back.
+        first = engine.plans["room"]
+        await p.async_chat("room", "red for 5 min", "en")
+        assert p.status()["follow"] == {}
+        engine.plans["room"] = first
+        engine.cb()
+        assert "room" in p.status()["follow"]
+        # The time limit of a plan ends: nothing runs, nothing is followed.
+        engine.plans.clear()
+        engine.cb()
+        assert p.status()["follow"] == {} and p._current_plan("room") is None
+        await p.async_stop()
+        return engine, mus
+
+    engine, _mus = run(go())
+    assert engine.cb is None

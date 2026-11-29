@@ -7,7 +7,9 @@
 <!--
   Dev harness: mocks hass + hass.connection so the card runs without Home Assistant.
   Serve the repo root (python -m http.server) and open /docs/card-preview.html.
-  Query: ?dark=1  ?lang=de  ?admin=0  ?narrow=1  ?panel=1
+  Query: ?dark=1  ?lang=de  ?admin=0  ?narrow=1  ?panel=1  ?area=living (room of the card)
+  The fake AI finds rooms named in the text, asks when none is named, knows "off",
+  "everywhere" and "for N minutes", and remembers the chat until "New chat".
 -->
 <style>
   :root {
@@ -48,6 +50,9 @@ setLight("light.sofa", "Sofa lamp", true, { rgb_color: [255, 120, 40], brightnes
 setLight("light.strip", "TV strip", true, { rgb_color: [120, 40, 255], brightness: 150 });
 setLight("light.ceiling", "Ceiling", true, { color_temp_kelvin: 2700, brightness: 120 });
 setLight("light.bed", "Bedside", false);
+setLight("light.kitchen", "Kitchen spots", false);
+setLight("light.desk", "Desk lamp", true, { color_temp_kelvin: 4000, brightness: 230 });
+setLight("light.hall", "Hallway", false);
 setLight("light.aqua", "Aquarium light", true, { color_temp_kelvin: 6500 });
 states["media_player.living"] = { entity_id: "media_player.living", state: "playing", attributes: { friendly_name: "Living room speaker" } };
 states["ai_task.default"] = { entity_id: "ai_task.default", state: "unknown", attributes: { friendly_name: "AI Task" } };
@@ -55,17 +60,20 @@ const lightInfo = (id, name, excluded = false) => ({ entity_id: id, name, exclud
 const areas = [
   { area_id: "living", name: "Living room", lights: [lightInfo("light.sofa", "Sofa lamp"), lightInfo("light.strip", "TV strip"), lightInfo("light.ceiling", "Ceiling"), lightInfo("light.aqua", "Aquarium light", true)], player: "media_player.living" },
   { area_id: "bedroom", name: "Bedroom", lights: [lightInfo("light.bed", "Bedside")], player: null },
-  { area_id: "kitchen", name: "Kitchen", lights: [lightInfo("light.bed", "Bedside")] },
-  { area_id: "office", name: "Office", lights: [lightInfo("light.bed", "Bedside")] },
-  { area_id: "hall", name: "Hallway", lights: [lightInfo("light.bed", "Bedside")] },
+  { area_id: "kitchen", name: "Kitchen", lights: [lightInfo("light.kitchen", "Kitchen spots")] },
+  { area_id: "office", name: "Office", lights: [lightInfo("light.desk", "Desk lamp")] },
+  { area_id: "hall", name: "Hallway", lights: [lightInfo("light.hall", "Hallway")] },
 ];
 
-let settings = { llm_provider: "ai_task", ai_task_entity: null, conversation_agent: null, model: null, has_api_key: true, ai_calls_per_hour: 50, light_rate: 4, allow_strobe: false, excluded_lights: [], exclude_keywords: ["aquarium", "terrarium"], player_overrides: {}, default_area: null, show_panel: false };
+let settings = { llm_provider: "ai_task", ai_task_entity: null, conversation_agent: null, model: null, has_api_key: true, ai_calls_per_hour: 50, light_rate: 4, allow_strobe: false, excluded_lights: [], exclude_keywords: ["aquarium", "terrarium"], player_overrides: {}, default_area: null, show_panel: false, special_lights: {}, room_notes: { living: "About 30 m2, only three lamps" } };
+let turns = [];
+let lastRooms = [];
+let pending = null;
 let subCb = null;
 let engine = {};
 let used = 7;
 let offline = false;
-const push = () => subCb && subCb({ engine, planner: { ai: { used, limit: settings.ai_calls_per_hour }, follow: { living: { title: "Midnight City — M83" } } } });
+const push = () => subCb && subCb({ engine, planner: { ai: { used, limit: settings.ai_calls_per_hour }, follow: { living: { track: { title: "Midnight City — M83" } } } } });
 document.getElementById("push").onclick = () => { engine.living = { active: true, pattern: "pulse", source: "music", palette: [] }; push(); };
 document.getElementById("clear").onclick = () => { engine = {}; push(); };
 document.getElementById("offline").onclick = () => { offline = !offline; card.hass = makeHass(); };
@@ -102,20 +110,41 @@ const hass = {
         return { settings, is_admin: q.get("admin") !== "0", providers: ["ai_task", "conversation", "openai", "anthropic", "google"],
           light_candidates: [{ entity_id: "light.sofa", name: "Sofa lamp", area: "Living room" }, { entity_id: "light.strip", name: "TV strip", area: "Living room" }, { entity_id: "light.aqua", name: "Aquarium light", area: "Living room" }, { entity_id: "light.bed", name: "Bedside", area: "Bedroom" }] };
       case "lightcompanion/settings/set": settings = { ...settings, ...msg.options }; console.log("settings/set", JSON.stringify(msg.options)); return { settings };
-      case "lightcompanion/stop": engine = {}; push(); return {};
+      case "lightcompanion/stop": delete engine[msg.area_id]; push(); return {};
+      case "lightcompanion/history": return { turns, areas: lastRooms };
+      case "lightcompanion/reset": turns = []; lastRooms = []; pending = null; return {};
       case "lightcompanion/chat": {
         used++;
-        if (/limit/i.test(msg.text)) return { reply: "", applied: false, plan: null, error: "rate_limited" };
-        if (/off/i.test(msg.text)) {
-          for (const id of ["light.sofa", "light.strip", "light.ceiling"]) setLight(id, states[id].attributes.friendly_name, false);
-          card.hass = makeHass(); return { reply: "Lights off.", applied: true, plan: {}, error: null };
+        const remember = (res, rooms = []) => {
+          turns.push({ user: msg.text, reply: res.reply, rooms, outcome: res.error ? "failed" : res.applied ? "applied" : res.suggestions?.length ? "asked" : "talk", suggestions: res.suggestions || [] });
+          if (rooms.length) lastRooms = rooms;
+          return res;
+        };
+        if (/limit/i.test(msg.text)) return remember({ reply: "I have used up my AI calls for this hour.", applied: false, plan: null, error: "rate_limited" });
+        const text = pending ? `${pending} ${msg.text}` : msg.text;
+        let rooms = /everywhere|whole|überall/i.test(text) ? areas.map((a) => a.area_id)
+          : areas.filter((a) => text.toLowerCase().includes(a.name.toLowerCase().split(" ")[0])).map((a) => a.area_id);
+        if (!rooms.length && /brighter|darker|warmer|again|heller/i.test(text)) rooms = lastRooms;
+        if (!rooms.length && msg.area_id) rooms = [msg.area_id];
+        if (!rooms.length) {
+          pending = text;
+          return remember({ reply: "Sure — in which room?", applied: false, plan: null, error: null, areas: [], suggestions: ["Living room", "Kitchen", "Everywhere"] });
         }
-        setLight("light.sofa", "Sofa lamp", true, { rgb_color: [20, 60, 200], brightness: 180 });
-        setLight("light.strip", "TV strip", true, { rgb_color: [200, 30, 120], brightness: 160 });
-        setLight("light.ceiling", "Ceiling", true, { rgb_color: [40, 20, 90], brightness: 90 });
-        engine[msg.area_id] = { active: true, pattern: "wave", source: "chat", palette: [] };
+        pending = null;
+        const names = rooms.map((r) => areas.find((a) => a.area_id === r).name).join(", ");
+        const minutes = Number((text.match(/(\d+)\s*min/i) || [])[1]) || 0;
+        const off = /\boff\b|\baus\b/i.test(text);
+        const tones = [[20, 60, 200], [200, 30, 120], [40, 20, 90], [255, 140, 40]];
+        rooms.forEach((room, r) => {
+          areas.find((a) => a.area_id === room).lights.filter((l) => !l.excluded).forEach((l, i) => {
+            setLight(l.entity_id, l.name, !off, off ? {} : { rgb_color: tones[(r + i) % tones.length], brightness: 170 });
+          });
+          engine[room] = { active: true, action: off ? "off" : "apply", pattern: off ? "static" : "wave", source: "chat", palette: [],
+            until: minutes ? new Date(Date.now() + minutes * 60000).toISOString() : null };
+        });
         card.hass = makeHass(); push();
-        return { reply: `Done — a dark, moody wave for "${msg.text}".`, applied: true, plan: {}, error: null };
+        const tail = minutes ? ` for ${minutes} minutes, then back to how it was` : "";
+        return remember({ reply: off ? `Lights off in ${names}${tail}.` : `Done — a moody wave in ${names}${tail}.`, applied: true, plan: {}, error: null, areas: rooms, suggestions: [] }, rooms);
       }
     }
     throw Object.assign(new Error("unknown"), { code: "unknown_command" });
@@ -132,7 +161,7 @@ async function boot() {
     card.narrow = q.get("narrow") === "1";
   } else {
     card = document.createElement("lightcompanion-card");
-    card.setConfig({ type: "custom:lightcompanion-card" });
+    card.setConfig({ type: "custom:lightcompanion-card", ...(q.get("area") ? { area: q.get("area") } : {}) });
     if (q.get("narrow") === "1") card.narrow = true;
   }
   document.getElementById("host").append(card);

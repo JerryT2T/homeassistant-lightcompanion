@@ -292,9 +292,8 @@ def test_special_targets_keep_only_opt_in_lights():
     assert [light.entity_id for light in plan.chosen(OPT_IN)] == [
         "light.a",
         "light.wled",
-        "light.aquarium",
         "light.star",
-    ]
+    ]  # the excluded aquarium light is never chosen
 
 
 def test_all_lights_never_include_opt_in_lights():
@@ -324,3 +323,181 @@ def test_native_effect_for_special_target_next_to_targets():
 def test_normalize_parses_stringified_room_and_special_lists():
     out = normalize_raw_plan({"rooms": '["a"]', "special_targets": '["light.star"]'})
     assert out["rooms"] == ["a"] and out["special_targets"] == ["light.star"]
+
+
+# --- off, off_targets, duration ---
+
+
+def test_off_needs_no_color_and_ignores_off_targets():
+    plan = check({"action": "off", "targets": ["light.a"], "off_targets": ["light.wled"]})
+    assert plan.action == "off" and plan.targets == ("light.a",) and plan.off_targets == ()
+    assert [light.entity_id for light in plan.chosen(LIGHTS)] == ["light.a"]
+    assert plan.summary() == "off lights light.a"
+
+
+def test_off_targets_join_the_chosen_lights_and_win_over_targets():
+    plan = check(base(targets=["light.a", "light.wled"], off_targets=["light.wled"]))
+    assert plan.targets == ("light.a",) and plan.off_targets == ("light.wled",)
+    assert [light.entity_id for light in plan.chosen(LIGHTS)] == ["light.a", "light.wled"]
+    plan = check(base(off_targets=["light.wled"]))
+    assert [light.entity_id for light in plan.chosen(LIGHTS)] == ["light.a", "light.wled"]
+    assert plan.as_dict()["off_targets"] == ["light.wled"]
+
+
+@pytest.mark.parametrize("value", ["light.a", ["light.ghost"], ["light.aquarium"], [5]])
+def test_off_targets_rejects(value):
+    bad(off_targets=value)
+
+
+def test_native_effect_for_a_light_switched_off_is_rejected():
+    bad(off_targets=["light.wled"], native_effects={"light.wled": "Fire"})
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [(None, None), (0, None), (-5, None), (20, 20.0), (0.01, 0.1), (99999, 1440.0), (90.5, 90.5)],
+)
+def test_duration_is_clamped_and_optional(given, kept):
+    plan = check(base(duration_min=given))
+    assert plan.duration_min == kept and plan.as_dict()["duration_min"] == kept
+
+
+@pytest.mark.parametrize("value", ["20", True, [20], float("nan")])
+def test_duration_must_be_a_number(value):
+    bad(duration_min=value)
+
+
+def test_summary_describes_the_plan():
+    plan = check(base(brightness_pct=40, duration_min=30, follow_music=True))
+    assert plan.summary() == "apply pulse palette #ff0000 40 % follows music for 30 min"
+    assert check({"action": "stop"}).summary() == "stop, lights restored"
+    white = check({"action": "apply", "color_temp_kelvin": 2700})
+    assert white.summary() == "apply static 2700 K 60 %"
+
+
+# --- tolerant repair ---
+
+repair = plan_mod.repair_raw_plan
+
+
+def fixed(raw, **kw):
+    out, _notes = repair(raw, LIGHTS, **kw)
+    return validate_plan(out, LIGHTS, SETTINGS)
+
+
+@pytest.mark.parametrize(
+    ("action", "expected"),
+    [
+        ("Turn_On", "apply"),
+        ("on", "apply"),
+        ("turn off", "off"),
+        ("OFF", "off"),
+        ("undo", "stop"),
+        ("restore", "stop"),
+        ("ask", "none"),
+        ("clarify", "none"),
+    ],
+)
+def test_repair_action_aliases(action, expected):
+    assert fixed(base(action=action)).action == expected
+    assert plan_mod.infer_action({"action": action}) == expected
+
+
+def test_repair_infers_a_missing_action():
+    assert fixed({"palette": ["#ff0000"]}).action == "apply"
+    assert fixed({"brightness_pct": 30}).action == "apply"
+    assert fixed({"reply": "Which room?"}).action == "none"
+    assert fixed({"action": "dance", "reply": "?"}).action == "none"
+
+
+@pytest.mark.parametrize(
+    ("palette", "expected"),
+    [
+        (["#f80"], ((255, 136, 0),)),
+        (["red", "Warm White"], ((255, 0, 0), (255, 190, 120))),
+        ([{"r": 1, "g": 2, "b": 3}], ((1, 2, 3),)),
+        (["rgb(10, 20, 30)"], ((10, 20, 30),)),
+        ([[300, -4, 12.6]], ((255, 0, 13),)),
+        ([255, 0, 0], ((255, 0, 0),)),
+        ("#00ff00", ((0, 255, 0),)),
+        (["nonsense", "#0000ff"], ((0, 0, 255),)),
+        ([[1, 2, 3]] * 12, ((1, 2, 3),) * 8),
+    ],
+)
+def test_repair_palette_forms(palette, expected):
+    assert fixed(base(palette=palette)).palette == expected
+
+
+def test_repair_numbers_from_text_and_ranges():
+    plan = fixed(
+        base(
+            brightness_pct="80 %",
+            intensity="9",
+            color_temp_kelvin="2700K",
+            palette=None,
+            transition_s="2,5",
+            duration_min="45 min",
+        )
+    )
+    assert plan.brightness_pct == 80 and plan.intensity == 5 and plan.color_temp_kelvin == 2700
+    assert plan.transition_s == 2.5 and plan.duration_min == 45.0
+    assert fixed(base(brightness_pct=0.6)).brightness_pct == 60
+    assert fixed(base(color_temp_kelvin=50000, palette=[])).color_temp_kelvin == 10000
+    assert fixed(base(intensity=None, brightness_pct=None)).brightness_pct == 60
+
+
+def test_repair_brightness_zero_means_off():
+    assert fixed(base(brightness_pct=0)).action == "off"
+
+
+def test_repair_enums_and_booleans():
+    plan = fixed(base(pattern="Rainbow", tempo="LUDICROUS", party="yes", follow_music="false"))
+    assert plan.pattern == "color_cycle" and plan.tempo == "medium"
+    assert plan.party is True and plan.follow_music is False
+    assert fixed(base(pattern="whirl")).pattern == "static"
+
+
+def test_repair_maps_light_names_and_short_ids_and_drops_unknown():
+    out, notes = repair(base(targets=["a", "Lamp", "light.ghost", 5]), LIGHTS)
+    assert out["targets"] == ["light.a"]
+    assert any("light.ghost" in note for note in notes)
+    out, _ = repair(base(targets="light.wled", off_targets=["light.ghost"]), LIGHTS)
+    assert out["targets"] == ["light.wled"] and out["off_targets"] == []
+
+
+def test_repair_never_widens_a_plan_whose_lights_do_not_exist():
+    with pytest.raises(PlanValidationError):
+        repair(base(targets=["light.ghost"]), LIGHTS)
+    with pytest.raises(PlanValidationError):
+        repair(base(targets=["light.aquarium"], special_targets=["light.a"]), LIGHTS)
+
+
+def test_repair_native_effects_keep_only_what_the_light_supports():
+    out, _ = repair(
+        base(native_effects={"light.wled": "fire", "light.a": "Fire", "light.ghost": "x"}), LIGHTS
+    )
+    assert out["native_effects"] == {"light.wled": "Fire"}
+    out, _ = repair(base(targets=["light.a"], native_effects={"light.wled": "Fire"}), LIGHTS)
+    assert out["native_effects"] == {}
+    assert repair(base(native_effects="none"), LIGHTS)[0]["native_effects"] == {}
+
+
+def test_repair_apply_without_color_keeps_the_running_look():
+    plan = fixed({"action": "apply", "brightness_pct": 80})
+    assert plan.color_temp_kelvin == 2700 and plan.palette == ()
+    plan = fixed({"action": "apply", "brightness_pct": 80}, inherit={"palette": [[1, 2, 3]]})
+    assert plan.palette == ((1, 2, 3),) and plan.brightness_pct == 80
+    plan = fixed({"action": "apply"}, inherit={"palette": [], "color_temp_kelvin": 4000})
+    assert plan.color_temp_kelvin == 4000
+
+
+def test_repair_leaves_non_objects_to_the_validator():
+    assert repair("nope", LIGHTS) == ("nope", [])
+    assert fixed({"reply": 5, "action": "none"}).reply == "5"
+
+
+def test_clean_suggestions():
+    clean = plan_mod.clean_suggestions
+    assert clean(["Küche", " Bad ", "Küche", 5, "", "a", "b", "c"]) == ("Küche", "Bad", "a", "b")
+    assert clean("Überall") == ("Überall",) and clean(None) == () and clean({"a": 1}) == ()
+    assert len(clean(["x" * 200])[0]) == plan_mod.MAX_SUGGESTION_LEN
