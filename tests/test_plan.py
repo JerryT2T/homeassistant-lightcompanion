@@ -455,6 +455,10 @@ def test_repair_enums_and_booleans():
     assert plan.pattern == "color_cycle" and plan.tempo == "medium"
     assert plan.party is True and plan.follow_music is False
     assert fixed(base(pattern="whirl")).pattern == "static"
+    # Numbers: only 0 and 1 are switches, anything else never turns party mode on.
+    assert fixed(base(party=1)).party is True and fixed(base(party=0)).party is False
+    assert fixed(base(party=2)).party is False
+    assert fixed(base(follow_music=0.5)).follow_music is False
 
 
 def test_repair_maps_light_names_and_short_ids_and_drops_unknown():

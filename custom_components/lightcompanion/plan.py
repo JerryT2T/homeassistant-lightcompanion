@@ -292,7 +292,8 @@ def _to_bool(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
-        return bool(value)
+        # Only 0 and 1 are switches; any other number is no answer (party stays off).
+        return bool(value) if value in (0, 1) else None
     if isinstance(value, str):
         text = value.strip().lower()
         if text in _TRUE:
