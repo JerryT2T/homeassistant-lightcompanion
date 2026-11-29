@@ -3,14 +3,19 @@
 const CARD_TAG = "lightcompanion-card";
 const EDITOR_TAG = "lightcompanion-card-editor";
 const DESKTOP_QUERY = "(min-width: 870px) and (hover: hover) and (pointer: fine)";
+const MAX_DOTS = 36; // per-light dots are hidden when the view covers more lights
+const MAX_STATUS_ROOMS = 3;
 
 /* ------------------------------------------------------------------ i18n */
 
 const STRINGS = {
   en: {
-    placeholder: "Describe the light you want…",
-    placeholderAuto: "Name the room and describe the light…",
-    roomsHint: "Tap several rooms to light them together, or name rooms in the chat.",
+    placeholder: "What should the light do, and where?",
+    roomsHint: "Just say it: rooms, floors, lamps, a mood, a duration. I ask if something is unclear.",
+    newChat: "New chat",
+    wholeHome: "Whole home",
+    left: "{n} min left",
+    lightsOff: "Lights off",
     send: "Send",
     mic: "Voice input",
     micStop: "Stop listening",
@@ -28,14 +33,14 @@ const STRINGS = {
     rateLimitedNote: "AI limit reached — the current effect keeps running",
     notLoaded: "Light Companion is not loaded. Check Settings → Devices & services → Light Companion.",
     noAreas: "No room with lights found.",
-    emptyHint: "Tell me what the room should feel like.",
+    emptyHint: "Tell me what you want and where.",
     thinking: "Thinking",
     avg: "Average color",
     off: "off",
-    suggestions: ["Cozy warm evening", "Disco like the music, but dark colors", "Slow blue waves", "Lights off"],
+    suggestions: ["Cozy warm evening", "Bright light for 30 minutes", "Disco like the music, but dark colors", "Lights off everywhere"],
     "err.rate_limited": "The AI call limit for this hour is used up. Try again later or raise the limit in the settings.",
     "err.invalid_plan": "I could not turn that into a safe light plan. Nothing was changed — try rephrasing.",
-    "err.no_lights": "This room has no controllable lights.",
+    "err.no_lights": "There are no controllable lights there.",
     "err.timeout": "The AI took too long to answer. Please try again.",
     "err.request_failed": "The AI request failed. Check the provider and API key in the settings.",
     "err.no_answer": "The AI gave no answer. Please try again.",
@@ -43,7 +48,7 @@ const STRINGS = {
     "err.not_configured": "No AI provider is configured yet. Set one up in the Light Companion settings.",
     "err.not_loaded": "Light Companion is not loaded.",
     "err.unknown_area": "That room is unknown.",
-    "err.no_room": "I could not tell which room you mean. Tap a room or name it.",
+    "err.no_room": "I could not tell which room you mean. Please name it.",
     "err.generic": "Something went wrong.",
     "p.static": "Static",
     "p.breathe": "Breathe",
@@ -82,8 +87,14 @@ const STRINGS = {
     sKeywordsHelp: "Comma separated. Lights whose name or room contains one are excluded.",
     sPlayers: "Music player per room",
     sAuto: "Automatic",
-    sDefaultArea: "Default room",
-    sNone: "None (first room)",
+    sDefaultArea: "Default room for cards without a room",
+    sNone: "None (the AI works it out)",
+    sRoomNotes: "Room notes",
+    sRoomNotesHelp: "Tell the AI what it cannot see: size, how dark the room is, what it is used for. It then chooses brightness and mood to fit.",
+    sRoomNote: "e.g. about 30 m², only three lamps, rather dark",
+    sLayout: "Home layout",
+    sLayoutHelp: "Describe once how your home is built: which rooms are open to each other, where doors and stairs are, which room has no lamps of its own. The AI uses it to find the right rooms, also for names that are not in the list.",
+    sLayoutPh: "e.g. Ground floor: kitchen, dining room and hallway are one open space without doors. The living room has no lamps of its own, it is lit by the dining room. Stairs from the hallway to the first floor.",
     sPanel: "Show sidebar panel",
     sFail: "Saving failed",
     "prov.ai_task": "Home Assistant AI task",
@@ -91,13 +102,16 @@ const STRINGS = {
     "prov.openai": "OpenAI",
     "prov.anthropic": "Anthropic",
     "prov.google": "Google Gemini",
-    eArea: "Room",
-    eAuto: "Automatic (default room)",
+    eArea: "Room of this card (optional)",
+    eAuto: "None (the AI works it out)",
   },
   de: {
-    placeholder: "Beschreibe das gewünschte Licht…",
-    placeholderAuto: "Raum nennen und Licht beschreiben…",
-    roomsHint: "Tippe mehrere Räume an, um sie gemeinsam zu steuern, oder nenne Räume im Chat.",
+    placeholder: "Was soll das Licht tun, und wo?",
+    roomsHint: "Sag es einfach: Räume, Etagen, Lampen, eine Stimmung, eine Dauer. Wenn etwas unklar ist, frage ich nach.",
+    newChat: "Neuer Chat",
+    wholeHome: "Ganzes Zuhause",
+    left: "noch {n} min",
+    lightsOff: "Licht aus",
     send: "Senden",
     mic: "Spracheingabe",
     micStop: "Aufnahme beenden",
@@ -115,14 +129,14 @@ const STRINGS = {
     rateLimitedNote: "KI-Limit erreicht — der aktuelle Effekt läuft weiter",
     notLoaded: "Light Companion ist nicht geladen. Prüfe Einstellungen → Geräte & Dienste → Light Companion.",
     noAreas: "Kein Raum mit Lichtern gefunden.",
-    emptyHint: "Sag mir, wie sich der Raum anfühlen soll.",
+    emptyHint: "Sag mir, was du möchtest und wo.",
     thinking: "Denke nach",
     avg: "Durchschnittsfarbe",
     off: "aus",
-    suggestions: ["Gemütlicher warmer Abend", "Disco passend zur Musik, aber dunkle Farben", "Langsame blaue Wellen", "Licht aus"],
+    suggestions: ["Gemütlicher warmer Abend", "Helles Licht für 30 Minuten", "Disco passend zur Musik, aber dunkle Farben", "Überall Licht aus"],
     "err.rate_limited": "Das KI-Limit für diese Stunde ist aufgebraucht. Versuche es später oder erhöhe das Limit in den Einstellungen.",
     "err.invalid_plan": "Daraus konnte ich keinen sicheren Lichtplan machen. Es wurde nichts geändert — formuliere es anders.",
-    "err.no_lights": "Dieser Raum hat keine steuerbaren Lichter.",
+    "err.no_lights": "Dort gibt es keine steuerbaren Lichter.",
     "err.timeout": "Die KI hat zu lange gebraucht. Bitte erneut versuchen.",
     "err.request_failed": "Die KI-Anfrage ist fehlgeschlagen. Prüfe Anbieter und API-Key in den Einstellungen.",
     "err.no_answer": "Die KI hat nicht geantwortet. Bitte erneut versuchen.",
@@ -130,7 +144,7 @@ const STRINGS = {
     "err.not_configured": "Es ist noch kein KI-Anbieter eingerichtet. Richte ihn in den Light-Companion-Einstellungen ein.",
     "err.not_loaded": "Light Companion ist nicht geladen.",
     "err.unknown_area": "Dieser Raum ist unbekannt.",
-    "err.no_room": "Ich konnte nicht erkennen, welcher Raum gemeint ist. Tippe einen Raum an oder nenne ihn.",
+    "err.no_room": "Ich konnte nicht erkennen, welcher Raum gemeint ist. Bitte nenne ihn.",
     "err.generic": "Etwas ist schiefgelaufen.",
     "p.static": "Statisch",
     "p.breathe": "Atmen",
@@ -169,8 +183,14 @@ const STRINGS = {
     sKeywordsHelp: "Kommagetrennt. Lichter, deren Name oder Raum eines enthält, werden ausgeschlossen.",
     sPlayers: "Musik-Player pro Raum",
     sAuto: "Automatisch",
-    sDefaultArea: "Standardraum",
-    sNone: "Keiner (erster Raum)",
+    sDefaultArea: "Standardraum für Karten ohne Raum",
+    sNone: "Keiner (die KI leitet ihn ab)",
+    sRoomNotes: "Raumnotizen",
+    sRoomNotesHelp: "Sag der KI, was sie nicht sehen kann: Größe, wie dunkel der Raum ist, wofür er genutzt wird. Sie wählt Helligkeit und Stimmung dann passend.",
+    sRoomNote: "z. B. etwa 30 m², nur drei Lampen, eher dunkel",
+    sLayout: "Grundriss",
+    sLayoutHelp: "Beschreibe einmal, wie dein Zuhause aufgebaut ist: welche Räume offen ineinander übergehen, wo Türen und Treppen sind, welcher Raum keine eigenen Lampen hat. Die KI findet damit die passenden Räume, auch bei Namen, die nicht in der Liste stehen.",
+    sLayoutPh: "z. B. Erdgeschoss: Küche, Esszimmer und Flur sind ein offener Raum ohne Türen. Das Wohnzimmer hat keine eigenen Lampen, es wird vom Esszimmer mit beleuchtet. Treppe vom Flur ins Obergeschoss.",
     sPanel: "Seitenleisten-Panel anzeigen",
     sFail: "Speichern fehlgeschlagen",
     "prov.ai_task": "Home-Assistant-KI-Task",
@@ -178,8 +198,8 @@ const STRINGS = {
     "prov.openai": "OpenAI",
     "prov.anthropic": "Anthropic",
     "prov.google": "Google Gemini",
-    eArea: "Raum",
-    eAuto: "Automatisch (Standardraum)",
+    eArea: "Raum dieser Karte (optional)",
+    eAuto: "Keiner (die KI leitet ihn ab)",
   },
 };
 
@@ -313,7 +333,7 @@ const STYLE = `
 ha-card { display: flex; flex-direction: column; height: 100%; min-height: 440px; overflow: hidden; position: relative; isolation: isolate; }
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, input:focus-visible, select:focus-visible, .chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
 
 /* tooltips: app-styled, label tier (delayed), hover-capable devices only */
 [data-tip] { position: relative; }
@@ -333,13 +353,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, .chip:focus-vis
 .halo { position: absolute; left: 50%; top: 58%; width: 130%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
   filter: blur(60px); opacity: .0; transition: background-color 1.2s ease, opacity 1.2s ease; z-index: 0; pointer-events: none; }
 .hero > *:not(.halo) { position: relative; z-index: 1; }
-.chips { display: flex; gap: 8px; overflow-x: auto; width: 100%; padding: 2px 2px 6px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
-.chips { scrollbar-width: none; }
-.chips::-webkit-scrollbar { display: none; }
-.chips.has-gear { padding-right: 48px; }
-.chip { flex: none; scroll-snap-align: start; border: 1px solid var(--divider-color); background: color-mix(in srgb, var(--card-background-color) 70%, transparent);
-  color: var(--primary-text-color); border-radius: 999px; padding: 0 16px; min-height: 44px; font-size: 14px; transition: background .2s, border-color .2s, color .2s; backdrop-filter: blur(6px); }
-.chip[aria-pressed="true"] { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+.where { font-size: 14px; font-weight: 500; color: var(--primary-text-color); text-align: center; max-width: 100%; padding: 0 56px; overflow-wrap: anywhere; min-height: 20px; }
+.newchat { position: absolute !important; top: 14px; left: 12px; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--divider-color);
+  background: color-mix(in srgb, var(--card-background-color) 70%, transparent); display: grid; place-items: center; padding: 0; z-index: 3 !important; }
+.newchat svg { width: 22px; height: 22px; fill: currentColor; }
+.newchat::after { right: auto !important; left: 0; }
 .gear { position: absolute !important; top: 14px; right: 12px; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--divider-color);
   background: color-mix(in srgb, var(--card-background-color) 70%, transparent); display: grid; place-items: center; padding: 0; z-index: 3 !important; }
 .gear svg, .iconbtn svg { width: 22px; height: 22px; fill: currentColor; }
@@ -375,6 +393,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, .chip:focus-vis
 .sugs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .sug { border: 1px dashed var(--divider-color); background: transparent; color: var(--primary-text-color); border-radius: 14px; padding: 8px 12px; min-height: 40px; font-size: 13px; }
 .sug:hover { border-style: solid; border-color: var(--primary-color); }
+.quick { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.quick .sug { border-style: solid; border-color: var(--primary-color); min-height: 44px; }
 
 .composer { flex: none; display: flex; gap: 8px; padding: 8px 12px 12px; align-items: center; }
 .composer input { flex: 1; min-width: 0; min-height: 46px; padding: 0 16px; border-radius: 23px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; font-size: 16px; }
@@ -403,6 +423,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, .chip:focus-vis
 .check input { width: 18px; height: 18px; accent-color: var(--primary-color); }
 .list { max-height: 190px; overflow-y: auto; border: 1px solid var(--divider-color); border-radius: 8px; padding: 4px 10px; }
 .list .check small { color: var(--secondary-text-color); }
+.notes { display: flex; flex-direction: column; gap: 10px; }
+.notes textarea { width: 100%; min-height: 52px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; font-size: 13px; resize: vertical; }
 .list textarea { width: 100%; min-height: 64px; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; font-size: 13px; resize: vertical; }
 .empty .help { font-size: 12px; }
 .bubble .tag { display: block; margin-top: 4px; font-size: 12px; opacity: .7; }
@@ -419,6 +441,7 @@ const ICONS = {
   send: "M2.01 21 23 12 2.01 3 2 10l15 2-15 2z",
   stop: "M6 6h12v12H6z",
   close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
+  fresh: "M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2m-3 9h-4v4h-2v-4H7V9h4V5h2v4h4z",
 };
 
 function icon(name) {
@@ -439,14 +462,8 @@ class LightCompanionCard extends HTMLElement {
     return document.createElement(EDITOR_TAG);
   }
 
-  static async getStubConfig(hass) {
-    try {
-      const res = await hass.callWS({ type: "lightcompanion/areas" });
-      const first = res?.areas?.[0]?.area_id;
-      return first ? { area: first } : {};
-    } catch (_e) {
-      return {};
-    }
+  static getStubConfig() {
+    return {};
   }
 
   constructor() {
@@ -457,8 +474,8 @@ class LightCompanionCard extends HTMLElement {
     this._areas = [];
     this._areasLoaded = false;
     this._loadError = null;
-    this._sel = [];
-    this._userPicked = false;
+    this._focus = [];
+    this._quick = [];
     this._defaultArea = null;
     this._thread = [];
     this._busy = false;
@@ -478,8 +495,6 @@ class LightCompanionCard extends HTMLElement {
 
   setConfig(config) {
     this._config = { ...(config || {}) };
-    if (!this._userPicked) this._sel = [];
-    if (this._built) this._resolveSel();
     this._renderAll();
   }
 
@@ -556,8 +571,25 @@ class LightCompanionCard extends HTMLElement {
       const s = await this._hass.callWS({ type: "lightcompanion/settings/get" });
       this._defaultArea = s?.settings?.default_area || null;
     } catch (_e) { /* optional */ }
-    this._resolveSel();
+    await this._loadHistory();
     this._renderAll();
+  }
+
+  /* The chat lives on the server for half an hour: bring it back after a reload. */
+  async _loadHistory() {
+    if (this._thread.length || !this._hass || this._loadError) return;
+    try {
+      const res = await this._hass.callWS({ type: "lightcompanion/history", area_id: this._hint() });
+      if (this._thread.length) return;
+      const turns = Array.isArray(res?.turns) ? res.turns : [];
+      for (const turn of turns) {
+        this._thread.push({ role: "user", text: String(turn.user || ""), err: false, tag: "" });
+        this._thread.push({ role: "bot", text: String(turn.reply || "…"), err: turn.outcome === "failed", tag: turn.outcome === "applied" ? this._roomTag(turn.rooms) : "" });
+      }
+      const last = turns[turns.length - 1];
+      this._quick = last?.outcome === "asked" && Array.isArray(last.suggestions) ? last.suggestions : [];
+      if (Array.isArray(res?.areas) && res.areas.length) this._focus = res.areas;
+    } catch (_e) { /* older backend: no history */ }
   }
 
   _scheduleRetry() {
@@ -583,31 +615,43 @@ class LightCompanionCard extends HTMLElement {
     }
   }
 
-  /* Selected rooms. Once the user tapped a chip the selection is theirs and may be empty:
-     then the AI picks the rooms from the chat text. */
-  _resolveSel() {
+  /* There is no room picker: the AI works the rooms out. The card only passes the room it
+     sits in (card config, else the default room) as a hint. */
+  _hint() {
     const ids = this._areas.map((a) => a.area_id);
-    if (this._userPicked) { this._sel = this._sel.filter((a) => ids.includes(a)); return; }
-    let want = null;
-    if (this._config.area && ids.includes(this._config.area)) want = this._config.area;
-    if (!want && this._defaultArea && ids.includes(this._defaultArea)) want = this._defaultArea;
-    if (!want) want = ids[0] || null;
-    this._sel = want ? [want] : [];
+    const want = this._config.area || this._defaultArea;
+    return want && ids.includes(want) ? want : null;
   }
 
-  _toggleArea(areaId) {
-    this._userPicked = true;
-    this._sel = this._sel.includes(areaId) ? this._sel.filter((a) => a !== areaId) : [...this._sel, areaId];
-    this._renderAll();
+  /* Rooms the orb shows: the ones the chat last acted on, else the card's room, else the
+     rooms where something runs; none of these means the whole home. */
+  _focusAreas() {
+    const ids = this._areas.map((a) => a.area_id);
+    const focus = this._focus.filter((a) => ids.includes(a));
+    if (focus.length) return focus;
+    const hint = this._hint();
+    if (hint) return [hint];
+    return ids.filter((a) => this._status.engine?.[a]?.active);
   }
 
   _areaName(areaId) { return this._areas.find((a) => a.area_id === areaId)?.name || areaId; }
 
-  _selLights() {
-    return this._areas.filter((a) => this._sel.includes(a.area_id)).flatMap((a) => a.lights || []).filter((l) => !l.excluded);
+  _roomTag(areaIds) {
+    const names = (areaIds || []).filter((a) => this._areas.some((x) => x.area_id === a)).map((a) => this._areaName(a));
+    return names.length ? `→ ${names.join(", ")}` : "";
   }
 
-  _activeAreas() { return this._sel.filter((a) => this._status.engine?.[a]?.active); }
+  _selLights() {
+    const focus = this._focusAreas();
+    return this._areas.filter((a) => !focus.length || focus.includes(a.area_id)).flatMap((a) => a.lights || []).filter((l) => !l.excluded);
+  }
+
+  /* Rooms where Light Companion plays something, the rooms in focus first. */
+  _activeAreas() {
+    const focus = this._focusAreas();
+    const active = this._areas.map((a) => a.area_id).filter((a) => this._status.engine?.[a]?.active);
+    return [...active.filter((a) => focus.includes(a)), ...active.filter((a) => !focus.includes(a))];
+  }
 
   /* ---- build DOM once ---- */
 
@@ -616,13 +660,14 @@ class LightCompanionCard extends HTMLElement {
     const root = this.shadowRoot;
     root.append(h("style", { text: STYLE }));
 
-    this._elChips = h("div", { class: "chips", role: "group" });
+    this._elWhere = h("div", { class: "where" });
+    this._elNew = h("button", { class: "newchat", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
     this._elGear = h("button", { class: "gear", type: "button", hidden: true, onclick: () => this._openSettings() }, icon("gear"));
     this._elHalo = h("div", { class: "halo" });
     this._elOrb = h("div", { class: "orb", role: "img" });
     this._elAvg = h("div", { class: "avg" });
     this._elDots = h("div", { class: "dots" });
-    const hero = h("div", { class: "hero" }, this._elHalo, this._elChips, h("div", { class: "orbwrap" }, this._elOrb), this._elAvg, this._elDots, this._elGear);
+    const hero = h("div", { class: "hero" }, this._elHalo, h("div", { class: "orbwrap" }, this._elOrb), this._elWhere, this._elAvg, this._elDots, this._elNew, this._elGear);
 
     this._elStatus = h("div", { class: "status", "aria-live": "polite" });
     this._elMsgs = h("div", { class: "msgs", role: "log", "aria-live": "polite" });
@@ -648,16 +693,9 @@ class LightCompanionCard extends HTMLElement {
     this._elSend.dataset.tip = t("send");
     this._elGear.setAttribute("aria-label", t("settings"));
     this._elGear.dataset.tip = t("settings");
-    this._elChips.setAttribute("aria-label", t("rooms"));
-
-    const scroll = this._elChips.scrollLeft;
-    this._elChips.replaceChildren(...this._areas.map((a) => h("button", {
-      class: "chip", type: "button", "aria-pressed": this._sel.includes(a.area_id) ? "true" : "false",
-      onclick: () => this._toggleArea(a.area_id),
-    }, a.name || a.area_id)));
-    this._elChips.hidden = this._areas.length === 0;
-    if (this._userPicked) this._elChips.scrollLeft = scroll;
-    else this._elChips.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" });
+    this._elNew.setAttribute("aria-label", t("newChat"));
+    this._elNew.dataset.tip = t("newChat");
+    this._elNew.hidden = !this._thread.length;
 
     this._updateGear();
     this._renderMessages();
@@ -671,14 +709,12 @@ class LightCompanionCard extends HTMLElement {
     if (!this._built) return;
     const desktop = !!this._mq?.matches && !this._narrow;
     this._elGear.hidden = !desktop;
-    this._elChips.classList.toggle("has-gear", desktop);
     if (!desktop && this._modalEl) this._closeSettings();
   }
 
   _placeholder() {
     const t = makeT(this._hass);
-    if (this._voice) return t("listening");
-    return this._sel.length ? t("placeholder") : t("placeholderAuto");
+    return this._voice ? t("listening") : t("placeholder");
   }
 
   _updateComposer() {
@@ -692,10 +728,12 @@ class LightCompanionCard extends HTMLElement {
     if (!this._built) return;
     const t = makeT(this._hass);
     const lights = this._selLights();
+    const focus = this._focusAreas();
     const data = lights.map((l) => ({ info: l, ...lightColor(this._hass?.states?.[l.entity_id]) }));
-    const sig = this._sel.join(",") + "|" + data.map((d) => `${d.on}${d.rgb}${d.weight.toFixed(2)}`).join(";");
+    const sig = makeLang(this._hass) + focus.join(",") + "|" + data.map((d) => `${d.on}${d.rgb}${d.weight.toFixed(2)}`).join(";");
     if (sig === this._lastSig) return;
     this._lastSig = sig;
+    this._elWhere.textContent = !this._areas.length ? "" : focus.length ? focus.map((a) => this._areaName(a)).join(", ") : t("wholeHome");
     const avg = averageColor(data);
     const col = css(avg.rgb);
     this._elOrb.style.backgroundColor = col;
@@ -710,7 +748,8 @@ class LightCompanionCard extends HTMLElement {
       h("span", { text: t("avg") }),
       h("strong", { text: avg.anyOn ? hex(avg.rgb).toUpperCase() : t("off") }),
     );
-    this._elDots.replaceChildren(...data.map((d) => h("span", {
+    this._elDots.hidden = data.length > MAX_DOTS;
+    this._elDots.replaceChildren(...data.slice(0, MAX_DOTS).map((d) => h("span", {
       class: "dot tip-up tip-c" + (d.on ? "" : " off"),
       style: d.on ? `background-color:${css(d.rgb)};box-shadow:0 0 8px ${css(d.rgb)}` : null,
       "data-tip": d.info.name || d.info.entity_id,
@@ -725,26 +764,28 @@ class LightCompanionCard extends HTMLElement {
     if (!this._built) return;
     const t = makeT(this._hass);
     const running = this._activeAreas();
-    const eng = this._status.engine?.[running[0]];
     const planner = this._status.planner || {};
-    const follow = planner.follow?.[running[0]] || this._sel.map((a) => planner.follow?.[a]).find(Boolean);
+    const follow = running.map((a) => planner.follow?.[a]).find(Boolean);
     const ai = planner.ai;
     const items = [];
-    const active = !!eng?.active;
-    this._elOrb.classList.toggle("running", active);
+    const active = running.length > 0;
+    const focus = this._focusAreas();
+    this._elOrb.classList.toggle("running", running.some((a) => !focus.length || focus.includes(a)));
 
-    if (active) {
-      const pat = t(`p.${eng.pattern}`) !== `p.${eng.pattern}` ? t(`p.${eng.pattern}`) : eng.pattern || "";
-      let label = `${t("running")}: ${pat}`;
-      if (this._sel.length > 1) label = `${running.map((a) => this._areaName(a)).join(", ")} · ${label}`;
+    for (const area of running.slice(0, MAX_STATUS_ROOMS)) {
+      const eng = this._status.engine[area];
+      const pat = eng.action === "off" ? t("lightsOff") : t(`p.${eng.pattern}`) !== `p.${eng.pattern}` ? t(`p.${eng.pattern}`) : eng.pattern || "";
+      let label = `${this._areaName(area)}: ${pat}`;
       if (eng.source === "music") {
-        const title = follow?.title ?? follow?.track?.title;
+        const title = planner.follow?.[area]?.track?.title;
         label += ` · ${t("sourceMusic")}${title ? ` — ${title}` : ""}`;
-      } else if (eng.source === "chat") label += ` · ${t("sourceChat")}`;
+      }
+      const end = eng.until ? Date.parse(eng.until) : NaN;
+      if (!Number.isNaN(end)) label += ` · ${t("left").replace("{n}", String(Math.max(1, Math.ceil((end - Date.now()) / 60000))))}`;
       items.push(h("span", { class: "pill live", text: label }));
-    } else {
-      items.push(h("span", { class: "pill", text: t("idle") }));
     }
+    if (running.length > MAX_STATUS_ROOMS) items.push(h("span", { class: "pill", text: `+${running.length - MAX_STATUS_ROOMS}` }));
+    if (!active) items.push(h("span", { class: "pill", text: t("idle") }));
     if (ai && typeof ai.used === "number") {
       const limited = ai.limit > 0 && ai.used >= ai.limit;
       items.push(h("span", { class: "pill" + (limited ? " warn" : ""), text: `${t("aiBudget")} ${ai.used}/${ai.limit}` }));
@@ -755,6 +796,8 @@ class LightCompanionCard extends HTMLElement {
       items.push(h("button", { class: "stopbtn", type: "button", onclick: () => this._stop() }, t("stop")));
     }
     this._elStatus.replaceChildren(...items);
+    // The rooms the orb shows can follow from what runs: keep label and colors in step.
+    this._updateColors();
   }
 
   async _stop() {
@@ -769,6 +812,16 @@ class LightCompanionCard extends HTMLElement {
   _push(role, text, isErr = false, tag = "") {
     this._thread.push({ role, text, err: isErr, tag });
     this._renderMessages();
+  }
+
+  async _newChat() {
+    if (this._busy) return;
+    this._thread = [];
+    this._quick = [];
+    this._focus = [];
+    this._renderAll();
+    try { await this._hass.callWS({ type: "lightcompanion/reset", area_id: this._hint() }); }
+    catch (_e) { /* the chat is cleared locally either way */ }
   }
 
   _errText(code) {
@@ -800,7 +853,12 @@ class LightCompanionCard extends HTMLElement {
     }
     if (this._busy) {
       nodes.push(h("div", { class: "bubble bot typing", role: "status", "aria-label": t("thinking") }, h("span"), h("span"), h("span")));
+    } else if (this._quick.length && thread.length) {
+      // Tap answers to the question the AI just asked.
+      nodes.push(h("div", { class: "quick" }, this._quick.map((q) =>
+        h("button", { class: "sug", type: "button", onclick: () => this._send(q) }, q))));
     }
+    if (this._elNew) this._elNew.hidden = !thread.length;
     this._elMsgs.replaceChildren(...nodes);
     this._elMsgs.scrollTop = this._elMsgs.scrollHeight;
     this._updateComposer();
@@ -809,25 +867,25 @@ class LightCompanionCard extends HTMLElement {
   async _send(text) {
     text = String(text || "").trim();
     if (!text || !this._areas.length || this._busy) return;
-    const sent = [...this._sel];
+    const hint = this._hint();
     this._elInput.value = "";
-    this._push("user", text, false, sent.length > 1 ? sent.map((a) => this._areaName(a)).join(", ") : "");
+    this._quick = [];
+    this._push("user", text);
     this._busy = true;
     this._renderMessages();
     const lang = this._hass?.locale?.language || this._hass?.language;
     try {
-      const res = await this._hass.callWS({ type: "lightcompanion/chat", area_ids: sent, text, language: lang || undefined });
+      const res = await this._hass.callWS({ type: "lightcompanion/chat", area_id: hint || undefined, text, language: lang || undefined });
       this._busy = false;
       if (res?.error) {
-        const friendly = this._errText(res.error);
-        this._push("bot", res.reply ? `${res.reply}\n\n${friendly}` : friendly, true);
+        // The server reply already says what went wrong, in the user's language.
+        this._push("bot", res.reply || this._errText(res.error), true);
       } else {
-        // The AI may have picked other rooms than the tapped ones: show and adopt them.
+        // The AI chose the rooms: show them and point the orb at them.
         const applied = (res?.areas || []).filter((a) => this._areas.some((x) => x.area_id === a));
-        const moved = applied.length > 0 && (applied.length !== sent.length || applied.some((a) => !sent.includes(a)));
-        if (moved) { this._userPicked = true; this._sel = applied; }
-        this._push("bot", res?.reply || "…", false, moved || applied.length > 1 ? `→ ${applied.map((a) => this._areaName(a)).join(", ")}` : "");
-        if (moved) this._renderAll();
+        this._quick = Array.isArray(res?.suggestions) ? res.suggestions : [];
+        this._push("bot", res?.reply || "…", false, applied.length ? this._roomTag(applied) : "");
+        if (applied.length) { this._focus = applied; this._renderAll(); }
       }
     } catch (err) {
       this._busy = false;
@@ -1137,6 +1195,18 @@ class LightCompanionCard extends HTMLElement {
       return [h("label", { class: "check" }, box, h("span", {}, c.name || c.entity_id, " ", h("small", { text: c.area ? `· ${c.area}` : "" }))), note];
     });
 
+    const notes = s.room_notes || {};
+    f.roomNotes = {};
+    const noteRows = this._areas.map((a) => {
+      const area = h("textarea", { maxlength: 400, rows: 2, placeholder: t("sRoomNote"), disabled: ro });
+      area.value = notes[a.area_id] || "";
+      f.roomNotes[a.area_id] = area;
+      return h("div", { class: "field" }, h("label", { text: a.name || a.area_id }), area);
+    });
+
+    f.layout = h("textarea", { maxlength: 3000, rows: 5, placeholder: t("sLayoutPh"), "aria-label": t("sLayout"), disabled: ro });
+    f.layout.value = s.home_layout || "";
+
     const providerFields = h("div", { class: "field-group", style: "display:flex;flex-direction:column;gap:14px" });
     const fModel = field(t("sModel"), f.model);
     const fKey = field(t("sApiKey"), f.key, t("sApiKeyHelp"));
@@ -1165,6 +1235,8 @@ class LightCompanionCard extends HTMLElement {
       h("div", { class: "field" }, h("span", { class: "lbl", text: t("sExcluded") }), h("div", { class: "list" }, lightRows), h("div", { class: "help", text: t("sExcludedHelp") })),
       field(t("sKeywords"), f.keywords, t("sKeywordsHelp")),
       h("div", { class: "field" }, h("span", { class: "lbl", text: t("sSpecial") }), h("div", { class: "list" }, specialRows), h("div", { class: "help", text: t("sSpecialHelp") })),
+      h("div", { class: "field" }, h("span", { class: "lbl", text: t("sRoomNotes") }), h("div", { class: "help", text: t("sRoomNotesHelp") }), h("div", { class: "notes" }, noteRows)),
+      h("div", { class: "field" }, h("span", { class: "lbl", text: t("sLayout") }), h("div", { class: "help", text: t("sLayoutHelp") }), h("div", { class: "notes" }, f.layout)),
       h("div", { class: "field" }, h("span", { class: "lbl", text: t("sPlayers") }), playerRows),
       field(t("sDefaultArea"), f.defArea),
       h("div", { class: "field" }, checkRow(f.panel, t("sPanel"))),
@@ -1186,6 +1258,8 @@ class LightCompanionCard extends HTMLElement {
         excluded_lights: f.lightBoxes.filter((lb) => lb.box.checked && !lb.hit).map((lb) => lb.id),
         player_overrides: Object.fromEntries(Object.entries(f.players).filter(([, el]) => el.value).map(([k, el]) => [k, el.value])),
         special_lights: Object.fromEntries(f.special.filter((x) => x.box.checked).map((x) => [x.id, x.note.value.trim()])),
+        room_notes: Object.fromEntries(Object.entries(f.roomNotes).map(([k, el]) => [k, el.value.trim()]).filter(([, v]) => v)),
+        home_layout: f.layout.value.trim(),
       };
       const sortedObj = (o) => JSON.stringify(Object.entries(o || {}).sort(([a], [b]) => a.localeCompare(b)));
       const norm = (v) => JSON.stringify(Array.isArray(v) ? [...v].sort() : v ?? null);
@@ -1194,7 +1268,8 @@ class LightCompanionCard extends HTMLElement {
         let before = s[k];
         if (k === "player_overrides") before = s[k] || {};
         if (k === "model" || k === "ai_task_entity" || k === "conversation_agent" || k === "default_area") before = s[k] || null;
-        if (k === "special_lights") { if (sortedObj(v) !== sortedObj(before)) changed[k] = v; continue; }
+        if (k === "home_layout") before = s[k] || "";
+        if (k === "special_lights" || k === "room_notes") { if (sortedObj(v) !== sortedObj(before)) changed[k] = v; continue; }
         if (k === "player_overrides" ? JSON.stringify(v) !== JSON.stringify(before) : norm(v) !== norm(before)) changed[k] = v;
       }
       if (f.key.value) changed.api_key = f.key.value;

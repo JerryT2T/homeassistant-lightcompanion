@@ -62,7 +62,9 @@ async def test_services(hass: HomeAssistant, entry, mock_runtime) -> None:
         DOMAIN, "chat", {"area_id": "living", "text": "party"}, blocking=True, return_response=True
     )
     assert resp == {"reply": "ok", "applied": True, "plan": {"a": 1}, "error": None}
-    mock_runtime.planner.async_chat.assert_awaited_once_with("living", "party", None)
+    mock_runtime.planner.async_chat.assert_awaited_once_with(
+        "living", "party", None, conversation=None
+    )
 
     await hass.services.async_call(DOMAIN, "stop", {"area_id": "living"}, blocking=True)
     mock_runtime.engine.async_stop.assert_awaited_once_with("living")

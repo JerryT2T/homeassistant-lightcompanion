@@ -79,3 +79,25 @@ def test_special_lights_roundtrip() -> None:
 def test_special_lights_rejects_long_notes() -> None:
     with pytest.raises(vol.Invalid):
         validate_options({"special_lights": {"light.star": "x" * 601}})
+
+
+def test_room_notes_roundtrip_and_limits() -> None:
+    options = validate_options(
+        {"room_notes": {"living_room": " 30 m², only three lamps ", "hall": ""}}
+    )
+    settings = Settings.from_options(options)
+    assert dict(settings.room_notes) == {"living_room": "30 m², only three lamps"}
+    assert settings.public_dict()["room_notes"] == {"living_room": "30 m², only three lamps"}
+    assert dict(Settings.from_options({}).room_notes) == {}
+    with pytest.raises(vol.Invalid):
+        validate_options({"room_notes": {"living_room": "x" * 401}})
+
+
+def test_home_layout_roundtrip_and_limit() -> None:
+    settings = Settings.from_options({"home_layout": "  Open kitchen.\nStairs in the hall.  "})
+    assert settings.home_layout == "Open kitchen.\nStairs in the hall."
+    assert settings.public_dict()["home_layout"] == settings.home_layout
+    assert Settings.from_options({}).home_layout == ""
+    assert validate_options({"home_layout": "x" * 3000})["home_layout"] == "x" * 3000
+    with pytest.raises(vol.Invalid):
+        validate_options({"home_layout": "x" * 3001})

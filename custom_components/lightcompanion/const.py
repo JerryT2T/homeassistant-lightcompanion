@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.const import Platform
 
 DOMAIN = "lightcompanion"
-VERSION = "1.2.0"
+VERSION = "1.3.1"
 PLATFORMS = [Platform.SWITCH]
 FRONTEND_URL_BASE = "/lightcompanion_static"
 CARD_JS = "lightcompanion-card.js"
@@ -33,6 +33,8 @@ CONF_SHOW_PANEL = "show_panel"
 CONF_BLOCKING_ENTITIES = "blocking_entities"
 CONF_EXCLUDE_LABEL = "exclude_label"
 CONF_SPECIAL_LIGHTS = "special_lights"
+CONF_ROOM_NOTES = "room_notes"
+CONF_HOME_LAYOUT = "home_layout"
 
 PROVIDER_AI_TASK = "ai_task"
 PROVIDER_CONVERSATION = "conversation"
@@ -58,6 +60,8 @@ DEFAULT_SHOW_PANEL = False
 DEFAULT_EXCLUDE_LABEL = "lightcompanion_exclude"
 BLOCKING_DOMAINS = ("input_boolean", "switch", "binary_sensor")
 MAX_SPECIAL_NOTE = 600
+MAX_ROOM_NOTE = 400
+MAX_HOME_LAYOUT = 3000
 
 # Service names
 SERVICE_CHAT = "chat"

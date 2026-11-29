@@ -11,7 +11,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import EVENT_STATE_CHANGED
@@ -151,6 +151,7 @@ class _Unit:
     native_effect: str | None = None
     yielded: bool = False
     last: tuple | None = None
+    off: bool = False  # the plan switches this unit off
 
 
 @dataclass(eq=False)
@@ -166,6 +167,12 @@ class _Run:
     snapshots: dict[str, str] = field(default_factory=dict)  # light -> scene entity
     manual_control: list[tuple[str, list[str]]] = field(default_factory=list)
     watch: dict[str, _Unit] = field(default_factory=dict)
+    # Time limit: when it runs out the area goes back to ``resume`` or, without
+    # one, to the snapshot taken before Light Companion touched the lights.
+    until_mono: float | None = None
+    until: str | None = None
+    resume: tuple[LightPlan, tuple[LightInfo, ...], str] | None = None
+    timer: asyncio.TimerHandle | None = None
 
 
 def _dimmable(modes: Sequence[str]) -> bool:
@@ -197,14 +204,23 @@ class EffectEngine:
         """Last applied plan, lights and source of an area (for switch turn_on)."""
         return self._last.get(area_id)
 
+    def current(self, area_id: str) -> LightPlan | None:
+        """The plan playing in an area right now, if any."""
+        run = self._runs.get(area_id)
+        return run.plan if run is not None else None
+
     def status(self) -> dict[str, dict]:
         return {
             area_id: {
                 "active": True,
+                "action": run.plan.action,
                 "pattern": run.plan.pattern,
                 "palette": [list(c) for c in run.plan.palette],
+                "color_temp_kelvin": run.plan.color_temp_kelvin,
+                "brightness_pct": run.plan.brightness_pct,
                 "source": run.source,
                 "since": run.since,
+                "until": run.until,
                 "party": run.plan.party,
             }
             for area_id, run in self._runs.items()
@@ -231,7 +247,7 @@ class EffectEngine:
         if plan.action == "stop":
             await self.async_stop(area_id)
             return
-        if plan.action != "apply":
+        if plan.action not in ("apply", "off"):
             return
         async with self._lock(area_id):
             await self._apply_locked(area_id, plan, tuple(lights), source)
@@ -342,6 +358,9 @@ class EffectEngine:
 
     def _build_units(self, plan: LightPlan, lights: Sequence[LightInfo]) -> list[_Unit]:
         wanted = set(plan.targets)
+        if wanted:  # opt-in and switched-off lights ride along with explicit targets
+            wanted |= set(getattr(plan, "special_targets", ()) or ())
+            wanted |= set(getattr(plan, "off_targets", ()) or ())
         cands = [
             light
             for light in lights
@@ -349,11 +368,25 @@ class EffectEngine:
             and (not wanted or light.entity_id in wanted)
             and self._available(light.entity_id)
         ]
-        by_id = {light.entity_id: light for light in cands}
+        if plan.action == "off":
+            off_ids = {light.entity_id for light in cands}
+        else:
+            off_ids = set(getattr(plan, "off_targets", ()) or ())
+        lit = [light for light in cands if light.entity_id not in off_ids]
+        dark = [light for light in cands if light.entity_id in off_ids]
         uniform = plan.pattern in UNIFORM_PATTERNS and (
             plan.pattern != "static" or len(plan.palette) <= 1
         )
-        native = {e: fx for e, fx in plan.native_effects.items() if e in by_id}
+        units = self._units_for(lit, uniform, plan.native_effects)
+        for unit in self._units_for(dark, True, {}):
+            unit.off = True
+            units.append(unit)
+        return units
+
+    def _units_for(self, cands: list[LightInfo], uniform: bool, native_effects: Any) -> list[_Unit]:
+        """Units for lights that all get the same kind of command."""
+        by_id = {light.entity_id: light for light in cands}
+        native = {e: fx for e, fx in native_effects.items() if e in by_id}
         units: list[_Unit] = []
         consumed: set[str] = set()
 
@@ -416,12 +449,14 @@ class EffectEngine:
 
     # ---- apply
 
-    async def _apply_locked(
+    async def _apply_locked(  # noqa: PLR0912, PLR0915 - one linear start sequence
         self,
         area_id: str,
         plan: LightPlan,
         lights: tuple[LightInfo, ...],
         source: str,
+        *,
+        resuming: bool = False,
     ) -> None:
         pattern = plan.pattern
         run_probe = _Run(area_id, plan, source, lights, [], 0.0, "")
@@ -440,16 +475,44 @@ class EffectEngine:
             snapshots = previous.snapshots
             self._fire(EVENT_EFFECT_STOPPED, previous, "replaced")
 
+        now_mono = time.monotonic()
+        until_mono: float | None = None
+        resume: tuple[LightPlan, tuple[LightInfo, ...], str] | None = None
+        duration = getattr(plan, "duration_min", None)
+        if duration:
+            until_mono = now_mono + float(duration) * 60.0
+            if previous is not None:
+                # A timed plan on top of a timed one returns to the same base.
+                resume = (
+                    previous.resume
+                    if previous.until_mono is not None
+                    else (previous.plan, previous.lights, previous.source)
+                )
+        elif (
+            source == "music"
+            and not resuming
+            and previous is not None
+            and previous.until_mono is not None
+        ):
+            # A re-plan for the next track keeps the running time limit.
+            until_mono, resume = previous.until_mono, previous.resume
+
         run = _Run(
             area_id=area_id,
             plan=plan,
             source=source,
             lights=lights,
             units=units,
-            started_mono=time.monotonic(),
+            started_mono=now_mono,
             since=datetime.now(UTC).isoformat(),
             snapshots=snapshots,
+            until_mono=until_mono,
+            resume=resume,
         )
+        if until_mono is not None:
+            remaining = max(0.0, until_mono - now_mono)
+            run.until = (datetime.now(UTC) + timedelta(seconds=remaining)).isoformat()
+            run.timer = self.hass.loop.call_later(remaining, self._on_timer, area_id, run)
         for unit in units:
             run.watch[unit.entity_id] = unit
             for member in unit.members:
@@ -462,8 +525,11 @@ class EffectEngine:
         await self._take_manual_control(run)
 
         palette = self._palette(plan)
-        dynamic = pattern in DYNAMIC_PATTERNS
-        for index, unit in enumerate(units):
+        dynamic = pattern in DYNAMIC_PATTERNS and plan.action == "apply"
+        for unit in units:
+            if unit.off:
+                await self._send_reliable(unit, self._off_data(unit, plan), service="turn_off")
+        for index, unit in enumerate(u for u in units if not u.off):
             if unit.native_effect:
                 data = {"entity_id": unit.entity_id, "effect": unit.native_effect}
                 if unit.dimmable:
@@ -480,7 +546,9 @@ class EffectEngine:
                     max(plan.transition_s, 0.0),
                 )
                 await self._send_reliable(unit, data)
-        if dynamic and any(u.dimmable and not u.native_effect and not u.yielded for u in units):
+        if dynamic and any(
+            u.dimmable and not u.native_effect and not u.yielded and not u.off for u in units
+        ):
             run.task = self.hass.async_create_background_task(
                 self._run_loop(run), f"lightcompanion_effect_{area_id}"
             )
@@ -528,6 +596,13 @@ class EffectEngine:
             data["brightness_pct"] = max(1, min(100, round(brightness_pct * scale)))
         return data
 
+    def _off_data(self, unit: _Unit, plan: LightPlan) -> dict[str, Any]:
+        data: dict[str, Any] = {"entity_id": unit.entity_id}
+        if unit.dimmable:
+            profile = self._limiter.profile(unit.transport)
+            data["transition"] = round(max(plan.transition_s, profile.min_transition), 2)
+        return data
+
     async def _call(self, service: str, data: dict[str, Any], domain: str = "light") -> None:
         try:
             await self.hass.services.async_call(
@@ -545,15 +620,17 @@ class EffectEngine:
         for entity in (unit.entity_id, *unit.members):
             self._quiet_until[entity] = until
 
-    async def _send(self, unit: _Unit, data: dict[str, Any]) -> None:
+    async def _send(self, unit: _Unit, data: dict[str, Any], service: str = "turn_on") -> None:
         self._mark_quiet(unit, float(data.get("transition", 0)))
-        await self._call("turn_on", data)
+        await self._call(service, data)
 
-    async def _send_reliable(self, unit: _Unit, data: dict[str, Any]) -> None:
-        """Static/native commands must arrive: wait for a slot instead of dropping."""
+    async def _send_reliable(
+        self, unit: _Unit, data: dict[str, Any], service: str = "turn_on"
+    ) -> None:
+        """Static/native/off commands must arrive: wait for a slot instead of dropping."""
         for _ in range(30):
             if await self._limiter.acquire(unit.transport):
-                await self._send(unit, data)
+                await self._send(unit, data, service)
                 return
             await asyncio.sleep(0.2)
         _LOGGER.debug("Gave up sending to %s (rate limited)", unit.entity_id)
@@ -572,7 +649,9 @@ class EffectEngine:
                 pattern = effective_pattern(plan.pattern, frame_start - run.started_mono, strobe_ok)
                 interval = frame_interval(pattern, plan.tempo, strobe_ok)
                 active = [
-                    u for u in run.units if u.dimmable and not u.native_effect and not u.yielded
+                    u
+                    for u in run.units
+                    if u.dimmable and not u.native_effect and not u.yielded and not u.off
                 ]
                 cmds = build_frame(
                     pattern,
@@ -696,7 +775,75 @@ class EffectEngine:
         run.manual_control = self._adaptive_switches(entity_ids)
         await self._set_manual_control(run.manual_control, True)
 
+    # ---- time limit
+
+    @callback
+    def _on_timer(self, area_id: str, run: _Run) -> None:
+        run.timer = None
+        if self._runs.get(area_id) is run:
+            self.hass.async_create_task(self._async_expire(area_id, run))
+
+    async def _async_expire(self, area_id: str, run: _Run) -> None:
+        """The time limit ran out: back to the plan before it, else to the snapshot."""
+        resumed = False
+        async with self._lock(area_id):
+            if self._runs.get(area_id) is not run:
+                return
+            if run.resume is not None:
+                plan, lights, source = run.resume
+                try:
+                    await self._restore_left_behind(run, plan, lights)
+                    await self._apply_locked(area_id, plan, lights, source, resuming=True)
+                    resumed = self._runs.get(area_id) is not run
+                except EffectBlockedError:
+                    resumed = False
+                except Exception:
+                    _LOGGER.exception("Resuming the previous plan of %s failed", area_id)
+            if not resumed and self._runs.get(area_id) is run:
+                self._runs.pop(area_id, None)
+                await self._teardown(run, restore=True)
+                self._after_run_removed()
+                self._fire(EVENT_EFFECT_STOPPED, run, "timer")
+        self._notify()
+
+    async def _restore_left_behind(
+        self, run: _Run, plan: LightPlan, lights: tuple[LightInfo, ...]
+    ) -> None:
+        """Restore lights of the timed plan that the plan coming back does not drive."""
+        keep: set[str] = set()
+        for unit in self._build_units(plan, lights):
+            keep.add(unit.entity_id)
+            keep.update(unit.members)
+        yielded = {m for u in run.units if u.yielded for m in (u.entity_id, *u.members)}
+        extra = {e: s for e, s in run.snapshots.items() if e not in keep}
+        scenes = [s for e, s in extra.items() if e not in yielded]
+        if scenes:
+            try:
+                await self.hass.services.async_call(
+                    "scene",
+                    "turn_on",
+                    {"entity_id": scenes, "transition": RESTORE_TRANSITION_S},
+                    blocking=True,
+                    context=self._new_context(),
+                )
+            except Exception as err:
+                _LOGGER.debug("Restore failed: %s", err)
+        if extra and self.hass.services.has_service("scene", "delete"):
+            with contextlib.suppress(Exception):
+                await self.hass.services.async_call(
+                    "scene",
+                    "delete",
+                    {"entity_id": list(extra.values())},
+                    blocking=True,
+                    context=self._new_context(),
+                )
+        for entity_id in extra:
+            run.snapshots.pop(entity_id, None)
+
     async def _teardown(self, run: _Run, *, restore: bool, keep_snapshots: bool = False) -> None:
+        if run.timer is not None:
+            run.timer.cancel()
+            run.timer = None
         if run.task is not None:
             run.task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

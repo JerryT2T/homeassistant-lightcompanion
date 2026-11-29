@@ -1,10 +1,11 @@
 # Light Companion
 
-**Version: 1.2.0**
+**Version: 1.3.1**
 
 Home Assistant integration that turns chat or voice ("disco like the music, but dark colors") into a
-validated light plan and plays it with a local effect engine on the lights of one area (room).
-It can follow the music playing in that room through Music Assistant. Music Assistant is only **read**,
+validated light plan and plays it with a local effect engine on the lights of your rooms. You just say
+what you want and where; the AI works out the rooms, asks when something is unclear and remembers the
+last messages. It can follow the music playing in a room through Music Assistant. Music Assistant is only **read**,
 never controlled. The integration controls entities in the `light` domain only.
 
 ## Installation (HACS)
@@ -32,19 +33,49 @@ integration's **Configure** dialog; on desktop the card also has a settings butt
 
 ```yaml
 type: custom:lightcompanion-card
-area: living_room
+area: living_room   # optional: the room this card sits in
 ```
 
 The card is loaded automatically and shows up in the card picker. An optional sidebar panel
-("Show sidebar panel" option) is hidden by default.
+("Show sidebar panel" option) is hidden by default. The card is a chat only, without a room picker.
 
-### Several rooms
+### Rooms
 
-Tap more than one room chip to light the rooms together: one AI call makes one plan and it is
-applied to every selected room. You can also just name rooms in the chat. The AI picks the rooms from
-your fixed room list, so loose wording works ("kitchn", "the cinema", "where I cook", "upstairs",
-"everywhere"). Rooms named in the text win over the tapped ones; with no chip selected the text alone
-decides. The reply shows which rooms were used.
+Name rooms the way you speak: the AI picks them from your room list with its aliases and floors, so
+loose wording works ("kitchn", "the cinema", "where I cook", "upstairs", "everywhere"). Where you name
+no room it uses, in this order, the conversation so far, the room of the card, and the situation: which
+room is occupied, where the TV runs, where lights are on. If it still cannot tell, it asks and offers
+answers to tap. Rooms may differ in one request ("kitchen bright, living room cozy, hallway off"), and
+single lamps can be switched off in the same breath ("only the floor lamp, the rest off"). The reply
+shows which rooms were used.
+
+A place without lamps of its own (an area in Home Assistant with no light, or a name that is in no
+list) is not refused: the AI works out which rooms light it and says which it took. Help it under
+**Home layout** in the card settings. Describe once how your home is built, for example "Ground floor:
+kitchen, dining room and hallway are one open space without doors. The living room has no lamps of its
+own, the dining room lights it. Stairs from the hallway to the first floor."
+
+### Chat memory and questions
+
+The chat remembers the last messages for half an hour, per user and card room, so follow-ups work:
+"brighter", "a bit warmer", "also in the hallway", "undo". It survives a page reload; **New chat**
+clears it. Answers that are slightly off (a color name instead of a hex value, a brightness of "80 %",
+a lamp given by its name) are repaired, and an answer that cannot be used gets one correction attempt.
+
+### Time limits
+
+"Movie light for 2 hours" or "lights off for 20 minutes" runs for that long. Afterwards every light
+goes back to how it was before: on or off, with its old color and brightness, or back to the plan that
+was running. The time limit does not survive a restart of Home Assistant. Starting something later
+("in 10 minutes ...") is not supported.
+
+### What the AI takes into account
+
+Time of day, weekday, season, the sun (daylight or dark, next sunrise or sunset) and the weather from
+your first `weather` entity; per room the number and kind of lamps, which are on and how bright,
+illuminance sensors (lux), motion and occupancy sensors, and active media players. Under **Room notes**
+in the card settings you can add what it cannot see, for example "about 30 m², only three lamps, rather
+dark": such a room gets more brightness for the same mood.
 
 ### Special lights (opt-in)
 
@@ -54,13 +85,15 @@ is never part of "all lights": the AI switches it on only when you ask for exact
 your note allows it in the current situation. To judge that, the AI is told which media players of
 the room are on or playing, including their source and app (a running film, the receiver's input).
 
-Services: `lightcompanion.chat` (returns the reply and the applied plan) and `lightcompanion.stop`.
+Services: `lightcompanion.chat` (one fixed area; returns the reply and the applied plan; calls with the
+same `conversation_id` share the chat memory) and `lightcompanion.stop`.
 
 ## Safety
 
 - The AI answer must be strict JSON and is validated before anything is executed; invalid output never
-  reaches a light service.
-- One AI call per chat command or per new track, never per beat. Default limit: 50 calls per hour.
+  reaches a light service. Lights that do not exist or are excluded are dropped, never guessed.
+- One AI call per chat message or per new track, never per beat; one more only when an answer could not
+  be used. Default limit: 50 calls per hour.
 - Light commands are rate-limited per transport (default 4 per second overall).
 - Strobe is off by default and only allowed in party mode when explicitly enabled.
 - Lights containing "aquarium" or "terrarium" in name or area are excluded by default.

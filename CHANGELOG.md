@@ -2,6 +2,32 @@
 
 All notable changes to Light Companion are documented in this file.
 
+## [1.3.1] — 2026-11-29
+
+### Added
+- Chat memory: the last messages are remembered for half an hour, so follow-ups such as "brighter", "also in the hallway" or "undo" work. The chat comes back after a page reload; "New chat" clears it
+- The AI asks when it is truly unclear what or where is meant, and always offers answers to tap. Otherwise it decides on its own: from the conversation, the room of the card, and the situation (occupied room, running TV, lights that are on). A question is not repeated when the next message adds another detail such as a duration
+- Time limits: "for 20 minutes" or "for 2 hours" runs that long, then every light returns to how it was before (on or off, color, brightness) or to the plan that was running
+- Lights off as a real action, also for single lamps of a scene ("only the floor lamp, the rest off")
+- Rooms can differ within one request ("kitchen bright, living room cozy, hallway off")
+- The AI now knows the time of day, season, daylight and weather, and per room the number and kind of lamps, what is on, measured brightness (lux), presence and floors with their aliases
+- Room notes in the card settings: tell the AI the size and character of a room so it chooses brightness to fit
+- Home layout in the card settings: describe once how the rooms connect (open spaces, doors, stairs). The AI uses it to find the right rooms
+- The AI also knows the areas that have no light of their own, with their floor and media players. A place without lamps or one that is in no list ("yoga in the living room") is not refused: the AI works out which rooms light it, acts and says which rooms it took
+- A place can consist of several rooms ("the living room is dining room plus home cinema, kitchen and hallway in the background"): the main rooms get the plan, background rooms a softer version. Descriptions such as "where I live" or "where I sleep" are resolved to rooms
+- `conversation_id` for the `lightcompanion.chat` service
+
+### Changed
+- The card is a chat only: the room chips are gone. The optional `area` of a card is the room it sits in and serves as the default
+- Slightly wrong AI answers are repaired instead of rejected (color names, "80 %", a lamp given by its name, values out of range); an unusable answer gets one correction attempt
+- A light that does not exist is dropped from a plan instead of rejecting the whole plan; a plan that names only such lights still changes nothing
+
+### Fixed
+- AI Task providers that compile the answer structure (Anthropic) took around 40 seconds or refused it as "Schema is too complex", which showed up as timeouts in the chat. Every field of the structure is now required with a neutral value, and answers arrive in a few seconds
+- Native effects never arrived through such providers, because free-form object fields came back empty; they now travel as JSON text
+- A special light named next to explicit targets was left out by the effect engine
+- When the music changes, a plan for single lamps no longer spreads to all lights of the room
+
 ## [1.2.0] — 2026-11-22
 
 ### Added

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -27,6 +27,7 @@ class _Result:
 def _conn(admin: bool = True) -> MagicMock:
     conn = MagicMock()
     conn.user.is_admin = admin
+    conn.user.id = "u1"
     conn.subscriptions = {}
     return conn
 
@@ -58,12 +59,22 @@ async def test_areas(hass: HomeAssistant, entry, mock_runtime) -> None:
 async def test_chat_and_unknown_area(hass: HomeAssistant, entry, mock_runtime) -> None:
     await _loaded(hass, entry, mock_runtime)
     area = ar.async_get(hass).async_create("Living")
-    mock_runtime.planner.async_chat = AsyncMock(return_value=_Result())
+    mock_runtime.planner.async_converse = AsyncMock(return_value=_Result())
     conn = _conn()
     ws.ws_chat(hass, conn, {"id": 1, "area_id": area.id, "text": "hi"})
     await hass.async_block_till_done()
     assert conn.send_result.call_args.args[1]["reply"] == "ok"
-    mock_runtime.planner.async_chat.assert_awaited_once_with(area.id, "hi", None)
+    mock_runtime.planner.async_converse.assert_awaited_once_with(
+        "hi", None, area_id=area.id, conversation="user:u1:" + area.id, dry_run=False
+    )
+
+    # No card room at all: the AI works the room out on its own.
+    conn = _conn()
+    ws.ws_chat(hass, conn, {"id": 3, "text": "kitchen blue", "conversation_id": "tablet"})
+    await hass.async_block_till_done()
+    mock_runtime.planner.async_converse.assert_awaited_with(
+        "kitchen blue", None, area_id=None, conversation="id:tablet", dry_run=False
+    )
 
     conn = _conn()
     ws.ws_chat(hass, conn, {"id": 2, "area_id": "nope", "text": "hi"})
@@ -81,14 +92,16 @@ async def test_chat_several_rooms(hass: HomeAssistant, entry, mock_runtime) -> N
     await hass.async_block_till_done()
     assert conn.send_result.call_args.args[1]["reply"] == "ok"
     mock_runtime.planner.async_chat_rooms.assert_awaited_once_with(
-        [living.id, kitchen.id], "hi", None
+        [living.id, kitchen.id], "hi", None, conversation=ANY
     )
 
     # No room selected: the AI picks the rooms from the text.
     conn = _conn()
     ws.ws_chat(hass, conn, {"id": 2, "area_ids": [], "text": "kitchen blue", "language": "en"})
     await hass.async_block_till_done()
-    mock_runtime.planner.async_chat_rooms.assert_awaited_with([], "kitchen blue", "en")
+    mock_runtime.planner.async_chat_rooms.assert_awaited_with(
+        [], "kitchen blue", "en", conversation=ANY
+    )
 
     conn = _conn()
     ws.ws_chat(hass, conn, {"id": 3, "area_ids": [living.id, "nope"], "text": "hi"})
@@ -99,11 +112,33 @@ async def test_chat_several_rooms(hass: HomeAssistant, entry, mock_runtime) -> N
 async def test_chat_blocked(hass: HomeAssistant, entry, mock_runtime) -> None:
     await _loaded(hass, entry, mock_runtime)
     area = ar.async_get(hass).async_create("Living")
-    mock_runtime.planner.async_chat = AsyncMock(side_effect=EffectBlockedError("input_boolean.x"))
+    mock_runtime.planner.async_converse = AsyncMock(
+        side_effect=EffectBlockedError("input_boolean.x")
+    )
     conn = _conn()
     ws.ws_chat(hass, conn, {"id": 1, "area_id": area.id, "text": "hi"})
     await hass.async_block_till_done()
     assert conn.send_error.call_args.args[1] == "blocked"
+
+
+async def test_history_and_reset_use_the_conversation_of_the_user(
+    hass: HomeAssistant, entry, mock_runtime
+) -> None:
+    await _loaded(hass, entry, mock_runtime)
+    planner = mock_runtime.planner
+    planner.history.return_value = [{"user": "cozy", "reply": "ok"}]
+    planner.last_rooms.return_value = ("living",)
+    conn = _conn()
+    ws.ws_history(hass, conn, {"id": 1, "area_id": "living"})
+    planner.history.assert_called_once_with("user:u1:living")
+    conn.send_result.assert_called_once_with(
+        1, {"turns": [{"user": "cozy", "reply": "ok"}], "areas": ["living"]}
+    )
+
+    conn = _conn()
+    ws.ws_reset(hass, conn, {"id": 2})
+    planner.reset.assert_called_once_with("user:u1:")
+    conn.send_result.assert_called_once_with(2, {})
 
 
 async def test_stop(hass: HomeAssistant, entry, mock_runtime) -> None:
@@ -182,4 +217,4 @@ async def test_register_once(hass: HomeAssistant) -> None:
     with patch(f"{PKG}.websocket_api.websocket_api.async_register_command") as reg:
         ws.async_register_websocket_api(hass)
         ws.async_register_websocket_api(hass)
-    assert reg.call_count == 6
+    assert reg.call_count == 8

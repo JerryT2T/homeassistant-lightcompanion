@@ -1,4 +1,4 @@
-"""Chat + music-follow orchestration: LLM call -> validation -> engine."""
+"""Chat + music-follow orchestration: LLM call -> repair -> validation -> engine."""
 
 from __future__ import annotations
 
@@ -6,23 +6,45 @@ import asyncio
 import dataclasses
 import logging
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from .llm import LLMClient, LLMError, create_client
+from .context import light_kinds
+from .llm import LLMError, create_client
+from .memory import (
+    OUTCOME_APPLIED,
+    OUTCOME_ASKED,
+    OUTCOME_FAILED,
+    OUTCOME_TALK,
+    ConversationStore,
+)
 from .music import MusicProfile, ProfileCache, TrackInfo
-from .plan import MAX_REPLY, LightPlan, PlanValidationError, normalize_raw_plan, validate_plan
+from .plan import (
+    ENTITY_LIST_KEYS,
+    MAX_REPLY,
+    LightPlan,
+    PlanValidationError,
+    clean_suggestions,
+    infer_action,
+    match_light,
+    normalize_raw_plan,
+    repair_raw_plan,
+    validate_plan,
+)
 from .prompt import (
     TASK_CHAT,
     TASK_MUSIC,
+    RoomInfo,
     RoomSection,
     build_chat_instructions,
     build_music_instructions,
-    build_rooms_instructions,
+    media_summary,
     plan_structure,
+    retry_note,
 )
-from .rooms import Room, match_rooms, resolve_rooms
+from .rooms import Room, match_rooms, resolve_room, resolve_rooms
 
 try:  # engine owner defines it; guard so this module stands alone
     from .engine import EffectBlockedError
@@ -40,8 +62,10 @@ if TYPE_CHECKING:
     from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
     from .ai_budget import AiBudget
+    from .context import Floor, HomeContext, LightState, RoomFacts
     from .engine import EffectEngine
     from .lights import LightInfo
+    from .llm import LLMClient
     from .music import MusicService
     from .settings import Settings
 
@@ -49,9 +73,30 @@ _LOGGER = logging.getLogger(__name__)
 
 PLAN_CACHE_SIZE = 100
 TEMPO_CLASSES = ("slow", "medium", "fast")
-# Without a selected or named room every room is described, up to this many lights.
+# Light lists of every room go into the prompt up to this many lights in the home;
+# above it only the rooms in play are listed (the AI can still choose the others).
 MAX_AUTO_LIGHTS = 60
-_ENTITY_LIST_KEYS = ("targets", "special_targets")
+# LLM failures worth one more try: the model answered, just not usably.
+RETRY_CODES = ("invalid_json", "no_answer")
+# What a room may change against the shared plan.
+OVERRIDE_KEYS = (
+    "action",
+    "palette",
+    "color_temp_kelvin",
+    "brightness_pct",
+    "pattern",
+    "tempo",
+    "intensity",
+    "transition_s",
+    "duration_min",
+    "follow_music",
+    "party",
+    "targets",
+    "special_targets",
+    "off_targets",
+    "native_effects",
+)
+_ROUTING_KEYS = ("rooms", "room_overrides", "suggestions")
 
 _REPLIES: dict[str, dict[str, str]] = {
     "rate_limited": {
@@ -62,8 +107,8 @@ _REPLIES: dict[str, dict[str, str]] = {
         ),
     },
     "no_lights": {
-        "en": "This room has no lights I may control.",
-        "de": "In diesem Raum gibt es keine Lichter, die ich steuern darf.",
+        "en": "There are no lights here that I may control.",
+        "de": "Hier gibt es keine Lichter, die ich steuern darf.",
     },
     "invalid_plan": {
         "en": "I could not turn that into a safe lighting plan, so nothing was changed.",
@@ -78,11 +123,10 @@ _REPLIES: dict[str, dict[str, str]] = {
         "de": "Effekte sind gerade pausiert: {name} ist an.",
     },
     "no_room": {
-        "en": "I could not tell which room you mean. Pick a room or name it.",
-        "de": (
-            "Ich konnte nicht erkennen, welcher Raum gemeint ist. Wähle einen Raum oder nenne ihn."
-        ),
+        "en": "Which room do you mean?",
+        "de": "Welchen Raum meinst du?",
     },
+    "done": {"en": "Done.", "de": "Erledigt."},
 }
 
 
@@ -140,43 +184,123 @@ def _room_directory(hass: HomeAssistant, settings: Settings) -> list[Room]:
     return rooms
 
 
+def _other_areas(hass: HomeAssistant, known: set[str]) -> list[Room]:
+    """Areas without a light Light Companion may control: context for the AI only."""
+    try:
+        from homeassistant.helpers import area_registry as ar
+        from homeassistant.helpers import floor_registry as fr
+
+        floor_reg = fr.async_get(hass)
+        others: list[Room] = []
+        for area in ar.async_get(hass).async_list_areas():
+            if area.id in known:
+                continue
+            floor = floor_reg.async_get_floor(area.floor_id) if area.floor_id else None
+            aliases = tuple(sorted(a for a in area.aliases if a and a.strip()))
+            others.append(Room(area.id, area.name, aliases, floor.name if floor else None))
+        return sorted(others, key=lambda room: room.name.lower())
+    except Exception:
+        _LOGGER.debug("Other areas unavailable", exc_info=True)
+        return []
+
+
+def _home_context(hass: HomeAssistant) -> HomeContext | None:
+    """Time, season, daylight and weather; None when it cannot be read."""
+    try:
+        from .context import async_home_context
+
+        return async_home_context(hass)
+    except Exception:
+        _LOGGER.debug("Home context unavailable", exc_info=True)
+        return None
+
+
+def _floors(hass: HomeAssistant) -> list[Floor]:
+    try:
+        from .context import async_floors
+
+        return async_floors(hass)
+    except Exception:
+        _LOGGER.debug("Floors unavailable", exc_info=True)
+        return []
+
+
+def _room_facts(
+    hass: HomeAssistant, lights_by_area: Mapping[str, Sequence[LightInfo]]
+) -> dict[str, RoomFacts]:
+    try:
+        from .context import async_room_facts
+
+        return async_room_facts(hass, lights_by_area)
+    except Exception:
+        _LOGGER.debug("Room facts unavailable", exc_info=True)
+        return {}
+
+
+def _light_states(hass: HomeAssistant, lights: Sequence[LightInfo]) -> dict[str, LightState]:
+    try:
+        from .context import light_states
+
+        return light_states(hass, lights)
+    except Exception:
+        _LOGGER.debug("Light states unavailable", exc_info=True)
+        return {}
+
+
+def _id_list(value: Any) -> list[Any]:
+    if isinstance(value, str):
+        return [value]
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
 def _raw_for_room(
-    raw: dict[str, Any], lights: list[LightInfo], *, listed: bool
+    raw: dict[str, Any],
+    lights: list[LightInfo],
+    *,
+    listed: bool,
+    override: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """The shared plan narrowed to one room; None when the plan skips that room.
 
-    ``listed`` says whether the model saw this room's lights. A plan whose
-    ``targets`` name lights, but none of a listed room, leaves that room alone;
-    a room the model chose without seeing its lights gets the plan on all its
-    normal lights.
+    ``override`` holds what this room does differently. ``listed`` says whether
+    the model saw this room's lights. A plan whose ``targets`` name lights, but
+    none of a listed room, leaves that room alone (or only switches off or adds
+    the lights it names there); a room the model chose without seeing its lights
+    gets the plan on all its normal lights. Lights that are not in this room are
+    dropped from every list, so an unknown id can never reach a light service.
     """
-    ids = {light.entity_id for light in lights if not light.excluded}
+    allowed = {light.entity_id: light for light in lights if not light.excluded}
     out = dict(raw)
-    out.pop("rooms", None)
-    for key in _ENTITY_LIST_KEYS:
-        value = raw.get(key)
-        if isinstance(value, (list, tuple)):
-            out[key] = [item for item in value if item in ids]
-    effects = raw.get("native_effects")
+    for key in _ROUTING_KEYS:
+        out.pop(key, None)
+    if override:
+        merged = {key: value for key, value in override.items() if key in OVERRIDE_KEYS}
+        if merged.get("palette") and "color_temp_kelvin" not in merged:
+            out["color_temp_kelvin"] = None
+        if merged.get("color_temp_kelvin") is not None and "palette" not in merged:
+            out["palette"] = []
+        out.update(merged)
+        out = dict(normalize_raw_plan(out))
+    targeted = bool(_id_list(out.get("targets")))
+    for key in ENTITY_LIST_KEYS:
+        if out.get(key) is not None:
+            found = [match_light(item, allowed) for item in _id_list(out[key])]
+            out[key] = list(dict.fromkeys(entity_id for entity_id in found if entity_id))
+    effects = out.get("native_effects")
     if isinstance(effects, dict):
-        out["native_effects"] = {k: v for k, v in effects.items() if k in ids}
-    targeted = isinstance(raw.get("targets"), (list, tuple)) and bool(raw["targets"])
-    if listed and targeted and not any(out.get(key) for key in _ENTITY_LIST_KEYS):
-        return None
+        out["native_effects"] = {
+            entity_id: effect
+            for name, effect in effects.items()
+            if (entity_id := match_light(name, allowed))
+        }
+    if targeted and not out.get("targets"):
+        if out.get("special_targets"):
+            out["targets"] = list(out["special_targets"])  # only the opt-in lights named here
+        elif out.get("off_targets"):
+            out.update(action="off", targets=list(out["off_targets"]), off_targets=[])
+        elif listed:
+            return None
     return out
-
-
-def _unknown_entities(raw: dict[str, Any], known: set[str]) -> list[Any]:
-    """Light ids of the plan that belong to none of the rooms in play."""
-    named: list[Any] = []
-    for key in _ENTITY_LIST_KEYS:
-        value = raw.get(key)
-        if isinstance(value, (list, tuple)):
-            named.extend(value)
-    effects = raw.get("native_effects")
-    if isinstance(effects, dict):
-        named.extend(effects)
-    return [item for item in named if not isinstance(item, str) or item not in known]
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +310,7 @@ class ChatResult:
     plan: dict[str, Any] | None
     error: str | None
     areas: tuple[str, ...] = ()
+    suggestions: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -198,6 +323,32 @@ class _Follow:
     task: asyncio.Task | None = None
 
 
+@dataclass(slots=True)
+class _Scene:
+    """What one chat message can work with."""
+
+    directory: list[Room]
+    defaults: list[str]  # the card's room, or the fixed rooms of a service call
+    fixed: bool
+    hinted: list[str] = field(default_factory=list)  # rooms matched in the text
+    recent: list[str] = field(default_factory=list)  # rooms of the conversation so far
+    listed: list[str] = field(default_factory=list)  # rooms whose lights the AI sees
+    lights: dict[str, list[LightInfo]] = field(default_factory=dict)
+    others: list[Room] = field(default_factory=list)  # areas without a usable light
+
+
+@dataclass(slots=True)
+class _Outcome:
+    """A model answer turned into validated per-room plans."""
+
+    reply: str
+    action: str
+    rooms: list[str]
+    plans: list[tuple[str, LightPlan, list[LightInfo]]] = field(default_factory=list)
+    suggestions: tuple[str, ...] = ()
+    no_room: bool = False
+
+
 class Planner:
     def __init__(  # noqa: PLR0913 - contract signature
         self,
@@ -208,6 +359,7 @@ class Planner:
         music: MusicService,
         *,
         client: LLMClient | None = None,
+        memory: ConversationStore | None = None,
     ) -> None:
         self.hass = hass
         self._settings = settings
@@ -215,6 +367,7 @@ class Planner:
         self._engine = engine
         self._music = music
         self._client = client
+        self._memory = memory or ConversationStore()
         self._last_text: dict[str, str] = {}
         self._last_plan: dict[str, LightPlan] = {}
         self._follow: dict[str, _Follow] = {}
@@ -222,6 +375,7 @@ class Planner:
         self._plan_cache: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
         self._locks: dict[str, asyncio.Lock] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._unsub_engine: Callable[[], None] | None = None
 
     # -- lifecycle -------------------------------------------------------------
 
@@ -231,8 +385,14 @@ class Planner:
                 self._client = create_client(self.hass, self._settings)
             except LLMError as err:
                 _LOGGER.warning("LLM provider not usable: %s", err.code)
+        add_listener = getattr(self._engine, "async_add_listener", None)
+        if add_listener is not None and self._unsub_engine is None:
+            self._unsub_engine = add_listener(self._on_engine_change)
 
     async def async_stop(self) -> None:
+        if self._unsub_engine is not None:
+            self._unsub_engine()
+            self._unsub_engine = None
         for area_id in list(self._follow):
             self._unfollow(area_id)
 
@@ -254,122 +414,282 @@ class Planner:
             except Exception:
                 _LOGGER.debug("planner listener failed", exc_info=True)
 
+    def _on_engine_change(self) -> None:
+        """Keep plan memory and music follow in step with what the engine plays.
+
+        The engine ends plans on its own (time limit, a user taking over, a
+        blocking entity) and brings a previous plan back after a time limit.
+        """
+        is_active = getattr(self._engine, "is_active", None)
+        current = getattr(self._engine, "current", None)
+        if is_active is None or current is None:
+            return
+        for area_id in [a for a in self._last_plan if not is_active(a)]:
+            self._last_plan.pop(area_id, None)
+        for area_id in list(self._follow):
+            plan = current(area_id)
+            if plan is None or not plan.follow_music:
+                self._unfollow(area_id)
+        status = getattr(self._engine, "status", None)
+        for area_id in status() if status is not None else ():
+            plan = current(area_id)
+            if plan is not None and plan.follow_music and area_id not in self._follow:
+                self._follow_area(area_id)
+
     # -- chat ------------------------------------------------------------------
 
-    async def async_chat(self, area_id: str, text: str, language: str | None) -> ChatResult:
+    async def async_chat(
+        self,
+        area_id: str,
+        text: str,
+        language: str | None,
+        *,
+        conversation: str | None = None,
+    ) -> ChatResult:
         """Chat for exactly one room (services, automations): the text cannot re-route."""
-        return await self.async_chat_rooms([area_id], text, language, route=False)
+        return await self._converse(
+            text, language, rooms=[area_id], fixed=True, conversation=conversation
+        )
 
-    async def async_chat_rooms(  # noqa: PLR0911, PLR0912, PLR0915 - one linear chat flow
+    async def async_chat_rooms(
         self,
         area_ids: Sequence[str],
         text: str,
         language: str | None,
         *,
         route: bool = True,
+        conversation: str | None = None,
     ) -> ChatResult:
-        """Chat for the selected rooms with ONE AI call.
+        """Chat with the given rooms as default; with ``route`` the AI may pick others."""
+        return await self._converse(
+            text, language, rooms=area_ids, fixed=not route, conversation=conversation
+        )
 
-        With ``route`` the AI picks the rooms the request means from the fixed room
-        list (loose wording allowed); the selected rooms are the default. The one
-        plan is then validated and applied per room.
+    async def async_converse(
+        self,
+        text: str,
+        language: str | None,
+        *,
+        area_id: str | None = None,
+        conversation: str | None = None,
+        dry_run: bool = False,
+    ) -> ChatResult:
+        """Free chat: the AI works out the rooms itself; ``area_id`` is only a hint.
+
+        With ``dry_run`` the answer is planned and remembered but no light is touched.
         """
+        return await self._converse(
+            text,
+            language,
+            rooms=[area_id] if area_id else [],
+            fixed=False,
+            conversation=conversation,
+            dry_run=dry_run,
+        )
+
+    def history(self, conversation: str | None) -> list[dict[str, Any]]:
+        """The remembered turns of a conversation, oldest first."""
+        return [turn.as_dict() for turn in self._memory.turns(conversation)]
+
+    def last_rooms(self, conversation: str | None) -> tuple[str, ...]:
+        return self._memory.last_rooms(conversation)
+
+    def reset(self, conversation: str | None) -> None:
+        """Forget a conversation (the lights stay as they are)."""
+        self._memory.clear(conversation)
+
+    async def _converse(  # noqa: PLR0913 - keyword-only chat inputs
+        self,
+        text: str,
+        language: str | None,
+        *,
+        rooms: Sequence[str],
+        fixed: bool,
+        conversation: str | None,
+        dry_run: bool = False,
+    ) -> ChatResult:
+        result, about, did = await self._chat(
+            text, language, rooms=rooms, fixed=fixed, conversation=conversation, dry_run=dry_run
+        )
+        if result.error is not None:
+            outcome = OUTCOME_FAILED
+        elif result.applied:
+            outcome = OUTCOME_APPLIED
+        elif result.suggestions or result.reply.rstrip().endswith("?"):
+            outcome = OUTCOME_ASKED
+        else:
+            outcome = OUTCOME_TALK
+        self._memory.add(
+            conversation,
+            user=text,
+            reply=result.reply,
+            rooms=tuple(about),
+            did=did,
+            outcome=outcome,
+            suggestions=result.suggestions,
+        )
+        return result
+
+    def _scene(
+        self, text: str, rooms: Sequence[str], fixed: bool, conversation: str | None
+    ) -> _Scene:
         settings = self._settings
-        directory = _room_directory(self.hass, settings) if route else []
+        if fixed:
+            defaults = list(dict.fromkeys(rooms))
+            lights = {a: _area_lights(self.hass, a, settings) for a in defaults}
+            directory = [
+                Room(a, _area_name(self.hass, a), light_count=len(lights[a])) for a in defaults
+            ]
+            return _Scene(directory, defaults, True, listed=list(defaults), lights=lights)
+        directory = _room_directory(self.hass, settings)
         known = {room.area_id for room in directory}
-        selected = [a for a in dict.fromkeys(area_ids) if not route or a in known]
-        hinted = match_rooms(text, directory) if route else []
-        listed = list(dict.fromkeys([*selected, *hinted]))
-        if route and not listed and sum(r.light_count for r in directory) <= MAX_AUTO_LIGHTS:
-            listed = [room.area_id for room in directory]
-        lights_by_area = {a: _area_lights(self.hass, a, settings) for a in listed}
-        if not (directory if route else any(lights_by_area.values())):
-            return ChatResult(_msg("no_lights", language), False, None, "no_lights")
+        lights = {
+            room.area_id: _area_lights(self.hass, room.area_id, settings) for room in directory
+        }
+        scene = _Scene(
+            directory,
+            [a for a in dict.fromkeys(rooms) if a in known],
+            False,
+            hinted=match_rooms(text, directory),
+            recent=[a for a in self._memory.last_rooms(conversation) if a in known],
+            lights=lights,
+            others=_other_areas(self.hass, known),
+        )
+        if sum(room.light_count for room in directory) <= MAX_AUTO_LIGHTS:
+            scene.listed = [room.area_id for room in directory]
+        else:
+            scene.listed = list(dict.fromkeys([*scene.defaults, *scene.hinted, *scene.recent]))
+        return scene
+
+    def _instructions(
+        self, scene: _Scene, text: str, language: str | None, conversation: str | None
+    ) -> str:
+        settings = self._settings
+        names = {room.area_id: room.name for room in scene.directory}
+        notes = getattr(settings, "room_notes", None) or {}
+        facts = _room_facts(self.hass, scene.lights)
+        info: dict[str, RoomInfo] = {}
+        media: dict[str, list[dict[str, str]] | None] = {}
+        for room in scene.directory:
+            area = room.area_id
+            lights = [light for light in scene.lights.get(area, ()) if not light.excluded]
+            media[area] = self._media(area)
+            info[area] = RoomInfo(
+                lights=sum(1 for light in lights if not getattr(light, "special", False)),
+                special=sum(1 for light in lights if getattr(light, "special", False)),
+                kinds=light_kinds(lights),
+                facts=facts.get(area),
+                media=media_summary(media[area]),
+                running=self._running_text(area),
+                note=str(notes.get(area) or ""),
+            )
+        sections = [
+            RoomSection(
+                area,
+                names.get(area, area),
+                scene.lights[area],
+                media.get(area),
+                self._music.track(area),
+                _light_states(self.hass, scene.lights[area]),
+            )
+            for area in scene.listed
+            if scene.lights.get(area)
+        ]
+        return build_chat_instructions(
+            rooms=scene.directory,
+            sections=sections,
+            settings=settings,
+            text=text,
+            language=language,
+            home=_home_context(self.hass),
+            floors=[] if scene.fixed else _floors(self.hass),
+            room_info=info,
+            card_rooms=[] if scene.fixed else scene.defaults,
+            fixed_rooms=scene.defaults if scene.fixed else [],
+            history=self._memory.turns(conversation),
+            now=self._memory.now(),
+            other_areas=scene.others,
+            other_media={
+                room.area_id: media_summary(self._media(room.area_id)) for room in scene.others
+            },
+            named_others=match_rooms(text, scene.others),
+        )
+
+    async def _chat(  # noqa: PLR0911, PLR0913 - one linear chat flow with early exits
+        self,
+        text: str,
+        language: str | None,
+        *,
+        rooms: Sequence[str],
+        fixed: bool,
+        conversation: str | None,
+        dry_run: bool = False,
+    ) -> tuple[ChatResult, list[str], str]:
+        """One chat message -> (result, rooms it was about, what was done)."""
+        scene = self._scene(text, rooms, fixed, conversation)
+        if not (any(scene.lights.values()) if fixed else scene.directory):
+            return ChatResult(_msg("no_lights", language), False, None, "no_lights"), [], ""
         if not self._budget.try_spend():
             self._notify()
-            return ChatResult(_msg("rate_limited", language), False, None, "rate_limited")
+            return ChatResult(_msg("rate_limited", language), False, None, "rate_limited"), [], ""
 
-        if route:
-            names = {room.area_id: room.name for room in directory}
-            running = next((a for a in selected if a in self._last_plan), None)
-            instructions = build_rooms_instructions(
-                rooms=directory,
-                selected=selected,
-                sections=[
-                    RoomSection(a, names[a], lights, self._media(a), self._music.track(a))
-                    for a, lights in lights_by_area.items()
-                    if lights
-                ],
-                settings=settings,
-                text=text,
-                language=language,
-                current_plan=self._last_plan[running].as_dict() if running else None,
-            )
-        else:
-            area_id = selected[0]
-            instructions = build_chat_instructions(
-                area_name=_area_name(self.hass, area_id),
-                lights=lights_by_area[area_id],
-                settings=settings,
-                text=text,
-                language=language,
-                track=self._music.track(area_id),
-                current_plan=(
-                    self._last_plan[area_id].as_dict() if area_id in self._last_plan else None
-                ),
-                media=self._media(area_id),
-            )
-        try:
-            raw = await self._generate(TASK_CHAT, instructions, plan_structure(with_rooms=route))
-        except LLMError as err:
-            return ChatResult(_msg("llm", language, code=err.code), False, None, err.code)
-        self._notify()
-        raw = normalize_raw_plan(raw)
-
-        rooms = selected
-        if route:
-            wanted = raw.get("rooms") if isinstance(raw, dict) else None
-            rooms = resolve_rooms(wanted, directory) or selected or hinted
-        if not rooms:
-            asked = raw.get("reply") if isinstance(raw, dict) else None
-            if isinstance(raw, dict) and raw.get("action") == "none" and isinstance(asked, str):
-                return ChatResult(asked.strip()[:MAX_REPLY], False, None, None)
-            return ChatResult(_msg("no_room", language), False, None, "no_room")
-
-        plans: list[tuple[str, LightPlan, list[LightInfo]]] = []
-        try:
-            for area in rooms:
-                if area not in lights_by_area:
-                    lights_by_area[area] = _area_lights(self.hass, area, settings)
-            if route and isinstance(raw, dict):
-                in_play = {
-                    light.entity_id
-                    for lights in lights_by_area.values()
-                    for light in lights
-                    if not light.excluded
-                }
-                if unknown := _unknown_entities(raw, in_play):
-                    raise PlanValidationError(f"unknown or excluded target: {unknown[0]!r}")
-            for area in rooms:
-                lights = lights_by_area[area]
-                if not lights:
+        instructions = self._instructions(scene, text, language, conversation)
+        structure = plan_structure(with_rooms=True)
+        outcome: _Outcome | None = None
+        reason = ""
+        for attempt in range(2):
+            prompt_text = instructions if not reason else f"{instructions}\n\n{retry_note(reason)}"
+            try:
+                raw = await self._generate(TASK_CHAT, prompt_text, structure)
+            except LLMError as err:
+                if attempt == 0 and err.code in RETRY_CODES and self._budget.try_spend():
+                    reason = "it was not one JSON object"
                     continue
-                room_raw: Any = raw
-                if route and isinstance(raw, dict):
-                    room_raw = _raw_for_room(raw, lights, listed=area in listed)
-                    if room_raw is None:
-                        continue
-                plans.append((area, validate_plan(room_raw, lights, settings), lights))
-        except PlanValidationError as err:
-            _LOGGER.warning("Rejected LLM plan for %s: %s", ", ".join(rooms), err)
-            return ChatResult(_msg("invalid_plan", language), False, None, "invalid_plan")
-        if not plans:
-            return ChatResult(_msg("no_lights", language), False, None, "no_lights")
+                self._notify()
+                return (
+                    ChatResult(_msg("llm", language, code=err.code), False, None, err.code),
+                    [],
+                    "",
+                )
+            _LOGGER.debug("Chat prompt %s chars, answer: %s", len(prompt_text), raw)
+            try:
+                outcome = self._outcome(raw, scene)
+                break
+            except PlanValidationError as err:
+                _LOGGER.warning("Rejected LLM plan (attempt %s): %s", attempt + 1, err)
+                reason = str(err)
+                if attempt == 0 and not self._budget.try_spend():
+                    break
+        self._notify()
+        if outcome is None:
+            return ChatResult(_msg("invalid_plan", language), False, None, "invalid_plan"), [], ""
+        if outcome.no_room:
+            # The AI wants to act but no room can be worked out: ask instead of guessing.
+            reply = outcome.reply if outcome.reply.endswith("?") else _msg("no_room", language)
+            names = outcome.suggestions or tuple(room.name for room in scene.directory[:4])
+            return ChatResult(reply, False, None, None, (), names), [], ""
+        if not outcome.plans:
+            if outcome.action == "none":
+                reply = outcome.reply or _msg("done", language)
+                result = ChatResult(reply, False, None, None, (), outcome.suggestions)
+                return result, outcome.rooms, ""
+            return ChatResult(_msg("no_lights", language), False, None, "no_lights"), [], ""
+        if dry_run:
+            head = outcome.plans[0][1]
+            areas = [area for area, _, _ in outcome.plans]
+            did = "; ".join(f"{area}: {plan.summary()}" for area, plan, _ in outcome.plans)
+            reply = outcome.reply or head.reply or _msg("done", language)
+            return ChatResult(reply, False, head.as_dict(), None, tuple(areas)), areas, did
+        return await self._apply_plans(outcome, text, language)
 
-        head = plans[0][1]
+    async def _apply_plans(
+        self, outcome: _Outcome, text: str, language: str | None
+    ) -> tuple[ChatResult, list[str], str]:
+        head = outcome.plans[0][1]
         applied: list[str] = []
+        done: list[tuple[str, LightPlan]] = []
         failure: ChatResult | None = None
-        for area, plan, lights in plans:
+        for area, plan, lights in outcome.plans:
             result = await self._execute(area, plan, lights, source="chat", language=language)
             if result.error is not None:
                 failure = failure or result
@@ -378,19 +698,139 @@ class Planner:
             if not result.applied:
                 continue
             applied.append(area)
-            if plan.action == "apply":
-                self._last_plan[area] = plan
-                if plan.follow_music:
-                    self._follow_area(area)
-                else:
-                    self._unfollow(area)
-            elif plan.action == "stop":
+            done.append((area, plan))
+            if plan.action == "stop":
                 self._last_plan.pop(area, None)
+                self._unfollow(area)
+                continue
+            self._last_plan[area] = plan
+            if plan.action == "apply" and plan.follow_music:
+                self._follow_area(area)
+            else:
                 self._unfollow(area)
         self._notify()
         if failure is not None and not applied:
-            return failure
-        return ChatResult(head.reply, bool(applied), head.as_dict(), None, tuple(applied))
+            return failure, outcome.rooms, ""
+        summaries = {plan.summary() for _, plan in done}
+        if len(summaries) == 1:
+            did = summaries.pop()
+        else:
+            did = "; ".join(f"{area}: {plan.summary()}" for area, plan in done)
+        reply = outcome.reply or head.reply or _msg("done", language)
+        result = ChatResult(reply, bool(applied), head.as_dict(), None, tuple(applied))
+        return result, applied or outcome.rooms, did
+
+    def _outcome(self, raw: Any, scene: _Scene) -> _Outcome:
+        """Rooms and validated per-room plans of one model answer."""
+        raw = normalize_raw_plan(raw)
+        if not isinstance(raw, dict):
+            raise PlanValidationError("the answer must be one JSON object")
+        text = raw.get("reply")
+        reply = text.strip()[:MAX_REPLY] if isinstance(text, str) else ""
+        action = infer_action(raw)
+        overrides = self._overrides(raw, scene)
+        rooms = self._rooms(raw, scene, overrides, action)
+        outcome = _Outcome(
+            reply, action, rooms, suggestions=clean_suggestions(raw.get("suggestions"))
+        )
+        acting = action != "none" or any(o.get("action") for o in overrides.values())
+        if not acting:
+            return outcome
+        if not rooms:
+            outcome.no_room = True
+            return outcome
+        for area in rooms:
+            lights = scene.lights.get(area)
+            if lights is None:
+                lights = scene.lights[area] = _area_lights(self.hass, area, self._settings)
+            if not lights:
+                continue
+            room_raw = _raw_for_room(
+                raw, lights, listed=area in scene.listed, override=overrides.get(area)
+            )
+            if room_raw is None:
+                continue
+            current = self._current_plan(area)
+            repaired, notes = repair_raw_plan(
+                room_raw, lights, inherit=current.as_dict() if current else None
+            )
+            if notes:
+                _LOGGER.debug("Repaired plan for %s: %s", area, "; ".join(notes))
+            if repaired["action"] == "none":
+                continue
+            outcome.plans.append((area, validate_plan(repaired, lights, self._settings), lights))
+        if _id_list(raw.get("targets")) and not outcome.plans:
+            raise PlanValidationError(
+                "targets names lights that exist in none of the chosen rooms; use entity ids "
+                "from the light lists"
+            )
+        return outcome
+
+    def _overrides(self, raw: dict[str, Any], scene: _Scene) -> dict[str, dict[str, Any]]:
+        value = raw.get("room_overrides")
+        out: dict[str, dict[str, Any]] = {}
+        if not isinstance(value, Mapping):
+            return out
+        for key, override in value.items():
+            area = resolve_room(key, scene.directory)
+            if area is None or not isinstance(override, Mapping):
+                continue
+            if scene.fixed and area not in scene.defaults:
+                continue
+            out[area] = dict(override)
+        return out
+
+    def _rooms(
+        self, raw: dict[str, Any], scene: _Scene, overrides: Mapping[str, Any], action: str
+    ) -> list[str]:
+        """Rooms an answer is about: the model's choice, else the best fallback."""
+        if scene.fixed:
+            return list(scene.defaults)
+        wanted = resolve_rooms(raw.get("rooms"), scene.directory)
+        if not wanted and action != "none":
+            wanted = list(scene.hinted or scene.recent or scene.defaults)
+        # Rooms of lights the model named without listing their room.
+        owner = {
+            light.entity_id: area
+            for area, lights in scene.lights.items()
+            for light in lights
+            if not light.excluded
+        }
+        for key in ENTITY_LIST_KEYS:
+            for item in _id_list(raw.get(key)):
+                area = None
+                if isinstance(item, str):
+                    area = owner.get(item) or owner.get(f"light.{item}")
+                if area and area not in wanted:
+                    wanted.append(area)
+        for area in overrides:
+            if area not in wanted:
+                wanted.append(area)
+        return wanted
+
+    def _current_plan(self, area_id: str) -> LightPlan | None:
+        """The plan playing in a room: the engine knows best (time limits, takeovers)."""
+        current = getattr(self._engine, "current", None)
+        if current is not None:
+            return current(area_id)
+        return self._last_plan.get(area_id)
+
+    def _running_text(self, area_id: str) -> str:
+        """What Light Companion plays in a room right now, for the room list."""
+        plan = self._current_plan(area_id)
+        if plan is None:
+            return ""
+        text = plan.summary()
+        status = getattr(self._engine, "status", None)
+        until = (status().get(area_id) or {}).get("until") if status is not None else None
+        if isinstance(until, str):
+            try:
+                end = datetime.fromisoformat(until)
+                minutes = max(0, round((end - datetime.now(end.tzinfo)).total_seconds() / 60))
+                text += f", {minutes} min left then back to the previous state"
+            except ValueError:
+                pass
+        return text
 
     def _media(self, area_id: str) -> list[dict[str, str]] | None:
         """Active media players of the room, or None when that cannot be read."""
@@ -514,7 +954,7 @@ class Planner:
             if not self._budget.try_spend():
                 follow.error = "rate_limited"
                 return
-            previous = self._last_plan.get(area_id)
+            previous = self._current_plan(area_id)
             instructions = build_music_instructions(
                 area_name=_area_name(self.hass, area_id),
                 lights=lights,
@@ -528,6 +968,7 @@ class Planner:
                 current_plan=previous.as_dict() if previous else None,
                 need_profile=profile is None,
                 media=self._media(area_id),
+                home=_home_context(self.hass),
             )
             try:
                 raw = await self._generate(
@@ -546,8 +987,25 @@ class Planner:
         follow.profile = profile
         follow.error = None
 
+        running = self._current_plan(area_id)
         try:
-            plan = validate_plan(normalize_raw_plan(raw), lights, self._settings)
+            repaired, _notes = repair_raw_plan(
+                raw, lights, inherit=running.as_dict() if running else None
+            )
+            if running is not None and isinstance(repaired, dict):
+                # The music decides the look, never which lights take part.
+                repaired.update(
+                    targets=list(running.targets),
+                    special_targets=list(running.special_targets),
+                    off_targets=list(running.off_targets),
+                    duration_min=None,
+                )
+                repaired["native_effects"] = {
+                    k: v
+                    for k, v in (repaired.get("native_effects") or {}).items()
+                    if not running.targets or k in running.targets or k in running.special_targets
+                }
+            plan = validate_plan(repaired, lights, self._settings)
         except PlanValidationError as err:
             _LOGGER.warning("Rejected music plan for %s: %s", area_id, err)
             follow.error = "invalid_plan"

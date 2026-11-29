@@ -110,10 +110,36 @@ async def test_chat_applies_valid_plan_and_never_executes_invalid_ones(
     assert conn.send_result.call_args[0][1]["error"] == "invalid_json"
     assert not calls
 
-    speech[0] = json.dumps({**PLAN, "palette": [[999, 1, 1]], "pattern": "evil"})
+    # Lights that do not exist are never guessed: nothing is executed.
+    speech[0] = json.dumps({**PLAN, "targets": ["light.ghost"]})
     conn = await _ws(hass, wsapi.ws_chat, _chat(area.id, "bad"))
     assert conn.send_result.call_args[0][1]["error"] == "invalid_plan"
     assert not calls
+
+    # Sloppy but harmless values are repaired, clamped and then executed.
+    speech[0] = json.dumps({**PLAN, "palette": [[999, 1, 1]], "pattern": "evil"})
+    conn = await _ws(hass, wsapi.ws_chat, _chat(area.id, "sloppy"))
+    result = conn.send_result.call_args[0][1]
+    assert result["error"] is None and result["plan"]["palette"] == [[255, 1, 1]]
+    assert result["plan"]["pattern"] == "static" and calls
+    await entry.runtime_data.engine.async_stop(area.id)
+    calls.clear()
+
+    # No card room: the room named in the text is found, and the chat is remembered.
+    speech[0] = json.dumps({**PLAN, "rooms": ["Living"], "duration_min": 30})
+    msg = {"id": 9, "type": "lightcompanion/chat", "text": "living warm for 30 min"}
+    msg["conversation_id"] = "t1"
+    conn = await _ws(hass, wsapi.ws_chat, msg)
+    result = conn.send_result.call_args[0][1]
+    assert result["applied"] is True and list(result["areas"]) == [area.id]
+    status = entry.runtime_data.engine.status()[area.id]
+    assert status["until"] is not None and status["action"] == "apply"
+    msg = {"id": 10, "type": "lightcompanion/history", "conversation_id": "t1"}
+    conn = await _ws(hass, wsapi.ws_history, msg)
+    turns = conn.send_result.call_args[0][1]["turns"]
+    assert turns[-1]["user"] == "living warm for 30 min" and turns[-1]["rooms"] == [area.id]
+    await entry.runtime_data.engine.async_stop(area.id)
+    calls.clear()
 
     speech[0] = json.dumps(PLAN)
     response = await hass.services.async_call(

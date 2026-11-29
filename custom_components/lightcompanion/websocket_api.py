@@ -33,6 +33,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _REGISTERED = "ws_registered"
 MAX_CHAT_ROOMS = 50
+MAX_CONVERSATION_ID = 100
 SUBSCRIBE_REFRESH = timedelta(seconds=10)
 
 
@@ -116,43 +117,66 @@ async def ws_areas(
     connection.send_result(msg["id"], {"areas": result})
 
 
+_CONVERSATION_ID = vol.All(str, vol.Length(min=1, max=MAX_CONVERSATION_ID))
+_ROOM_HINT = vol.Any(None, vol.All(str, vol.Length(max=200)))
+
+
+def _conversation_key(connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> str:
+    """Chat memory key: an explicit id, else one conversation per user and card room."""
+    if msg.get("conversation_id"):
+        return f"id:{msg['conversation_id']}"
+    user = getattr(connection, "user", None)
+    return f"user:{getattr(user, 'id', None) or 'anonymous'}:{msg.get('area_id') or ''}"
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "lightcompanion/chat",
-        vol.Exclusive("area_id", "rooms"): str,
+        vol.Exclusive("area_id", "rooms"): _ROOM_HINT,
         vol.Exclusive("area_ids", "rooms"): vol.All([str], vol.Length(max=MAX_CHAT_ROOMS)),
         vol.Required("text"): vol.All(str, vol.Length(min=1, max=2000)),
         vol.Optional("language"): str,
+        vol.Optional("conversation_id"): _CONVERSATION_ID,
+        vol.Optional("dry_run"): bool,
     }
 )
 @websocket_api.async_response
 async def ws_chat(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Run a chat command.
+    """Run one chat message.
 
-    ``area_id`` addresses exactly one room. ``area_ids`` carries the rooms selected
-    in the card (possibly none): the AI may then pick the rooms the text means.
+    The AI works out the rooms from the text, the conversation and the state of
+    the home. ``area_id`` is only a hint: the room of the card the chat runs in.
+    ``area_ids`` (cards before 1.3) is taken as the default rooms. ``dry_run``
+    plans and answers without touching a light.
     """
     entry = _entry(hass)
     if entry is None:
         _not_loaded(connection, msg["id"])
         return
-    multi = "area_ids" in msg
-    if not multi and "area_id" not in msg:
-        connection.send_error(msg["id"], "unknown_area", "No room given")
-        return
-    area_ids = list(msg["area_ids"]) if multi else [msg["area_id"]]
+    area_ids = list(msg.get("area_ids") or ())
+    if msg.get("area_id"):
+        area_ids = [msg["area_id"]]
     for area_id in area_ids:
         if not _known_area(hass, area_id):
             connection.send_error(msg["id"], "unknown_area", f"Unknown area {area_id}")
             return
     planner = entry.runtime_data.planner
+    key = _conversation_key(connection, msg)
     try:
-        if multi:
-            result = await planner.async_chat_rooms(area_ids, msg["text"], msg.get("language"))
+        if "area_ids" in msg:
+            result = await planner.async_chat_rooms(
+                area_ids, msg["text"], msg.get("language"), conversation=key
+            )
         else:
-            result = await planner.async_chat(area_ids[0], msg["text"], msg.get("language"))
+            result = await planner.async_converse(
+                msg["text"],
+                msg.get("language"),
+                area_id=area_ids[0] if area_ids else None,
+                conversation=key,
+                dry_run=bool(msg.get("dry_run")),
+            )
     except EffectBlockedError as err:
         connection.send_error(msg["id"], "blocked", str(err))
         return
@@ -161,6 +185,49 @@ async def ws_chat(
         connection.send_error(msg["id"], "chat_failed", "Chat failed, see the log")
         return
     connection.send_result(msg["id"], asdict(result))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "lightcompanion/history",
+        vol.Optional("area_id"): _ROOM_HINT,
+        vol.Optional("conversation_id"): _CONVERSATION_ID,
+    }
+)
+@callback
+def ws_history(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The remembered turns of this user's conversation (to restore the chat)."""
+    entry = _entry(hass)
+    if entry is None:
+        _not_loaded(connection, msg["id"])
+        return
+    planner = entry.runtime_data.planner
+    key = _conversation_key(connection, msg)
+    connection.send_result(
+        msg["id"], {"turns": planner.history(key), "areas": list(planner.last_rooms(key))}
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "lightcompanion/reset",
+        vol.Optional("area_id"): _ROOM_HINT,
+        vol.Optional("conversation_id"): _CONVERSATION_ID,
+    }
+)
+@callback
+def ws_reset(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Forget this user's conversation; the lights stay as they are."""
+    entry = _entry(hass)
+    if entry is None:
+        _not_loaded(connection, msg["id"])
+        return
+    entry.runtime_data.planner.reset(_conversation_key(connection, msg))
+    connection.send_result(msg["id"], {})
 
 
 @websocket_api.websocket_command(
@@ -278,6 +345,8 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     for handler in (
         ws_areas,
         ws_chat,
+        ws_history,
+        ws_reset,
         ws_stop,
         ws_settings_get,
         ws_settings_set,

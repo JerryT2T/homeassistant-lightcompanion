@@ -15,6 +15,11 @@ chat:
       example: en
       selector:
         language:
+    conversation_id:
+      required: false
+      example: hallway_tablet
+      selector:
+        text:
 stop:
   fields:
     area_id:

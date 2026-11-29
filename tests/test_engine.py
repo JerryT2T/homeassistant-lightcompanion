@@ -657,3 +657,132 @@ async def test_no_lights_is_a_noop(hass: HomeAssistant, env: Env) -> None:
     assert not eng.is_active("living")
     assert env.calls == []
     assert time.monotonic() > 0
+
+
+# ------------------------------------------- off, off targets, time limits
+
+
+async def test_off_plan_switches_lights_off_and_stop_restores(
+    hass: HomeAssistant, env: Env
+) -> None:
+    set_on(hass, "light.a", "light.b")
+    eng = EffectEngine(hass, make_settings())
+    lights = [make_light("light.a"), make_light("light.b")]
+    await eng.async_apply("living", make_plan(action="off"), lights, source="chat")
+    await hass.async_block_till_done()
+    assert sorted(d["entity_id"] for d in env.of("light", "turn_off")) == ["light.a", "light.b"]
+    assert env.of("light", "turn_on") == []
+    assert eng.is_active("living") and eng.status()["living"]["action"] == "off"
+    assert eng.current("living").action == "off"
+    await eng.async_stop("living")
+    await hass.async_block_till_done()
+    assert len(env.of("scene", "turn_on")[0]["entity_id"]) == 2
+    assert eng.current("living") is None
+
+
+async def test_off_targets_go_dark_while_the_rest_is_lit(hass: HomeAssistant, env: Env) -> None:
+    set_on(hass, "light.a", "light.b", "light.c")
+    eng = EffectEngine(hass, make_settings())
+    lights = [make_light("light.a"), make_light("light.b"), make_light("light.c")]
+    plan = make_plan(pattern="pulse", off_targets=("light.b",), special_targets=())
+    await eng.async_apply("living", plan, lights, source="chat")
+    await asyncio.sleep(0.3)
+    await eng.async_stop("living")
+    await hass.async_block_till_done()
+    assert [d["entity_id"] for d in env.of("light", "turn_off")] == ["light.b"]
+    assert set(env.light_targets()) == {"light.a", "light.c"}  # the dark light never pulses
+
+
+async def test_explicit_targets_take_special_and_off_lights_along(
+    hass: HomeAssistant, env: Env
+) -> None:
+    set_on(hass, "light.a", "light.b", "light.c", "light.d")
+    eng = EffectEngine(hass, make_settings())
+    lights = [make_light(f"light.{x}") for x in "abcd"]
+    plan = make_plan(targets=("light.a",), special_targets=("light.b",), off_targets=("light.c",))
+    await eng.async_apply("living", plan, lights, source="chat")
+    await hass.async_block_till_done()
+    assert set(env.light_targets()) == {"light.a", "light.b"}
+    assert [d["entity_id"] for d in env.of("light", "turn_off")] == ["light.c"]
+
+
+async def test_time_limit_restores_the_previous_state(hass: HomeAssistant, env: Env) -> None:
+    set_on(hass, "light.a")
+    hass.states.async_set("light.b", "off")
+    eng = EffectEngine(hass, make_settings())
+    lights = [make_light("light.a"), make_light("light.b")]
+    stopped: list[dict[str, Any]] = []
+    hass.bus.async_listen(EVENT_EFFECT_STOPPED, lambda e: stopped.append(dict(e.data)))
+    await eng.async_apply("living", make_plan(duration_min=0.008), lights, source="chat")
+    status = eng.status()["living"]
+    assert status["until"] is not None and eng.is_active("living")
+    await asyncio.sleep(0.9)
+    await hass.async_block_till_done()
+    assert not eng.is_active("living")
+    restored = env.of("scene", "turn_on")
+    assert len(restored) == 1 and len(restored[0]["entity_id"]) == 2  # on and off lights alike
+    assert stopped[-1]["reason"] == "timer"
+
+
+async def test_time_limit_returns_to_the_plan_that_was_running(
+    hass: HomeAssistant, env: Env
+) -> None:
+    set_on(hass, "light.a", "light.b")
+    eng = EffectEngine(hass, make_settings())
+    lights = [make_light("light.a"), make_light("light.b")]
+    base = make_plan(palette=(BLUE,), brightness_pct=30)
+    await eng.async_apply("living", base, lights[:1], source="chat")
+    timed = make_plan(palette=(RED,), brightness_pct=90, duration_min=0.008)
+    await eng.async_apply("living", timed, lights, source="chat")
+    assert eng.current("living") is timed
+    await asyncio.sleep(0.2)
+    env.calls.clear()
+    await asyncio.sleep(0.9)
+    await hass.async_block_till_done()
+    # Back on the base plan: light.a blue again, light.b (only in the timed plan) restored.
+    assert eng.current("living") is base and eng.status()["living"]["until"] is None
+    on_calls = env.of("light", "turn_on")
+    assert [d["entity_id"] for d in on_calls] == ["light.a"]
+    assert on_calls[0]["rgb_color"] == [0, 0, 255] and on_calls[0]["brightness_pct"] == 30
+    assert env.of("scene", "turn_on")[0]["entity_id"] == ["scene.lightcompanion_snap_b"]
+    await eng.async_stop("living")
+    await hass.async_block_till_done()
+    assert env.of("scene", "turn_on")[-1]["entity_id"] == ["scene.lightcompanion_snap_a"]
+
+
+async def test_new_plan_without_duration_cancels_the_time_limit(
+    hass: HomeAssistant, env: Env
+) -> None:
+    set_on(hass, "light.a")
+    eng = EffectEngine(hass, make_settings())
+    lights = [make_light("light.a")]
+    await eng.async_apply("living", make_plan(duration_min=0.008), lights, source="chat")
+    await eng.async_apply("living", make_plan(palette=(BLUE,)), lights, source="chat")
+    await asyncio.sleep(0.9)
+    await hass.async_block_till_done()
+    assert eng.is_active("living") and eng.status()["living"]["until"] is None
+    assert env.of("scene", "turn_on") == []
+    await eng.async_stop("living")
+
+
+async def test_music_replan_keeps_the_time_limit_and_stop_cancels_it(
+    hass: HomeAssistant, env: Env
+) -> None:
+    set_on(hass, "light.a")
+    eng = EffectEngine(hass, make_settings())
+    lights = [make_light("light.a")]
+    await eng.async_apply("living", make_plan(duration_min=0.008), lights, source="chat")
+    until = eng.status()["living"]["until"]
+    await eng.async_apply("living", make_plan(palette=(BLUE,)), lights, source="music")
+    assert eng.status()["living"]["until"] is not None
+    assert eng.status()["living"]["until"][:19] == until[:19]
+    await asyncio.sleep(0.9)
+    await hass.async_block_till_done()
+    assert not eng.is_active("living") and len(env.of("scene", "turn_on")) == 1
+
+    await eng.async_apply("living", make_plan(duration_min=0.008), lights, source="chat")
+    await eng.async_stop("living")
+    restores = len(env.of("scene", "turn_on"))
+    await asyncio.sleep(0.9)
+    await hass.async_block_till_done()
+    assert len(env.of("scene", "turn_on")) == restores  # the cancelled timer does nothing
