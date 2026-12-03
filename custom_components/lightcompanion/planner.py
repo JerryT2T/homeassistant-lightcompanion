@@ -96,7 +96,8 @@ OVERRIDE_KEYS = (
     "off_targets",
     "native_effects",
 )
-_ROUTING_KEYS = ("rooms", "room_overrides", "suggestions")
+MAX_LABEL = 40
+_ROUTING_KEYS = ("rooms", "room_overrides", "suggestions", "label")
 
 _REPLIES: dict[str, dict[str, str]] = {
     "rate_limited": {
@@ -311,6 +312,7 @@ class ChatResult:
     error: str | None
     areas: tuple[str, ...] = ()
     suggestions: tuple[str, ...] = ()
+    label: str = ""  # a few words naming what was done (for quick suggestions)
 
 
 @dataclass(slots=True)
@@ -347,6 +349,7 @@ class _Outcome:
     plans: list[tuple[str, LightPlan, list[LightInfo]]] = field(default_factory=list)
     suggestions: tuple[str, ...] = ()
     no_room: bool = False
+    label: str = ""
 
 
 class Planner:
@@ -717,7 +720,9 @@ class Planner:
         else:
             did = "; ".join(f"{area}: {plan.summary()}" for area, plan in done)
         reply = outcome.reply or head.reply or _msg("done", language)
-        result = ChatResult(reply, bool(applied), head.as_dict(), None, tuple(applied))
+        result = ChatResult(
+            reply, bool(applied), head.as_dict(), None, tuple(applied), label=outcome.label
+        )
         return result, applied or outcome.rooms, did
 
     def _outcome(self, raw: Any, scene: _Scene) -> _Outcome:
@@ -730,8 +735,13 @@ class Planner:
         action = infer_action(raw)
         overrides = self._overrides(raw, scene)
         rooms = self._rooms(raw, scene, overrides, action)
+        label = raw.get("label")
         outcome = _Outcome(
-            reply, action, rooms, suggestions=clean_suggestions(raw.get("suggestions"))
+            reply,
+            action,
+            rooms,
+            suggestions=clean_suggestions(raw.get("suggestions")),
+            label=" ".join(label.split())[:MAX_LABEL] if isinstance(label, str) else "",
         )
         acting = action != "none" or any(o.get("action") for o in overrides.values())
         if not acting:

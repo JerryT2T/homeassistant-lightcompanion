@@ -2,6 +2,22 @@
 
 All notable changes to Light Companion are documented in this file.
 
+## [1.4.0] — 2026-12-04
+
+### Added
+- Quick suggestions that fit the moment: time of day, daylight, weather (rain, grey sky, snow), the season (Advent, Halloween), lights that are on, music or a film that plays
+- The quick suggestions learn per user: what you had done before comes first, sorted by the hour you usually ask for it. Long wishes are remembered by a short label the AI gives them in the same answer, no extra AI call
+- Light Companion is an Assist conversation agent (`conversation.light_companion`): pick it in any Assist pipeline, also for voice satellites
+- In the Home Assistant app the card's microphone opens the app's own Assist dialog with a "Light Companion" pipeline, created once from your preferred pipeline's speech settings. This works over plain HTTP, where the page itself may not use the microphone
+
+### Changed
+- The card layout: on wide screens a control column (orb, room, status) next to the chat; on phones one compact header row. "No effect running" is a quiet line under the room name, the AI call counter a tiny number at the edge of the card
+- On phones the card fits the visible area while the keyboard is open, so the chat and the input stay in view
+- Card and panel URLs carry a hash of the file, so browsers never keep a stale card after an update
+
+### Fixed
+- The microphone failed silently in a browser over plain HTTP; the card now says to use the HTTPS address
+
 ## [1.3.1] — 2026-11-29
 
 ### Added

@@ -3,7 +3,6 @@
   "name": "Light Companion",
   "after_dependencies": [
     "ai_task",
-    "conversation",
     "music_assistant",
     "panel_custom"
   ],
@@ -12,6 +11,7 @@
   ],
   "config_flow": true,
   "dependencies": [
+    "conversation",
     "http",
     "frontend",
     "websocket_api"
@@ -22,5 +22,5 @@
   "issue_tracker": "https://github.com/JerryT2T/homeassistant-lightcompanion/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.3.1"
+  "version": "1.4.0"
 }

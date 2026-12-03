@@ -147,6 +147,11 @@ def plan_structure(*, with_profile: bool = False, with_rooms: bool = False) -> d
             '{"kitchen": {"brightness_pct": 100}, "hall": {"action": "off"}}; "{}" when '
             "all rooms get the same."
         )
+        structure["label"] = text(
+            "2 to 5 words naming what you did, as a reusable quick command in the user's "
+            'language, e.g. "Warmes Abendlicht" or "Disco im Wohnzimmer"; "" when you only '
+            "answer or ask."
+        )
         structure["suggestions"] = text(
             f'With action "none" and a question: 2 to {MAX_SUGGESTIONS} short tap answers, the '
             "most likely first; else [].",

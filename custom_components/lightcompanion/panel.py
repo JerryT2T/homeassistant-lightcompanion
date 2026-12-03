@@ -1,11 +1,13 @@
 """Frontend delivery: static path, always-on card module, optional hidden panel.
 
-Every URL carries ``?v=<VERSION>`` because the static path is served with long
-cache headers. Registration is idempotent and reversible (config entry reloads).
+Every URL carries ``?v=<VERSION>-<content hash>`` because the static path is
+served with long cache headers: a changed file gets a new URL even without a
+version bump. Registration is idempotent and reversible (config entry reloads).
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -30,8 +32,19 @@ _LOGGER = logging.getLogger(__name__)
 _FRONTEND_DIR = Path(__file__).parent / "frontend"
 _STATIC_FLAG = "frontend_static_registered"
 
-CARD_MODULE_URL = f"{FRONTEND_URL_BASE}/{CARD_JS}?v={VERSION}"
-PANEL_MODULE_URL = f"{FRONTEND_URL_BASE}/{PANEL_JS}?v={VERSION}"
+
+
+def _stamp(name: str) -> str:
+    """Version plus a short hash of the file (read once at import, in the executor)."""
+    try:
+        digest = hashlib.sha256((_FRONTEND_DIR / name).read_bytes()).hexdigest()[:8]
+    except OSError:
+        return VERSION
+    return f"{VERSION}-{digest}"
+
+
+CARD_MODULE_URL = f"{FRONTEND_URL_BASE}/{CARD_JS}?v={_stamp(CARD_JS)}"
+PANEL_MODULE_URL = f"{FRONTEND_URL_BASE}/{PANEL_JS}?v={_stamp(PANEL_JS)}"
 
 
 def resolve_static_file(name: str) -> Path | None:

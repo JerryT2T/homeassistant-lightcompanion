@@ -37,6 +37,7 @@ class LightCompanionPanel extends HTMLElement {
 
     this._card = document.createElement("lightcompanion-card");
     this._card.setConfig({ type: "custom:lightcompanion-card", area: null });
+    this._card.setAttribute("fill", ""); // full height here, not the dashboard size
     const main = document.createElement("main");
     main.append(this._card);
 

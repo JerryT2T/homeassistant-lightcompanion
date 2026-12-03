@@ -217,4 +217,4 @@ async def test_register_once(hass: HomeAssistant) -> None:
     with patch(f"{PKG}.websocket_api.websocket_api.async_register_command") as reg:
         ws.async_register_websocket_api(hass)
         ws.async_register_websocket_api(hass)
-    assert reg.call_count == 8
+    assert reg.call_count == 9
