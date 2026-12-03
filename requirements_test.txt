@@ -5,3 +5,7 @@ pytest-homeassistant-custom-component>=0.13.375
 ruff
 mypy
 PyYAML>=6.0
+# Requirements of the conversation integration (the Assist agent platform)
+hassil
+home-assistant-intents
+gazetteer-matcher
