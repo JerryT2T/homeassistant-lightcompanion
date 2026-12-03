@@ -28,10 +28,15 @@ from .const import (
 from .engine import EffectBlockedError
 from .lights import async_list_areas
 from .settings import Settings, validate_options
+from .suggest import FavoriteBook, async_situation, build_suggestions, short_label
 
 _LOGGER = logging.getLogger(__name__)
 
 _REGISTERED = "ws_registered"
+_FAVORITES = "favorites"
+_FAVORITES_STORE = "favorites_store"
+FAVORITES_KEY = f"{DOMAIN}.favorites"
+FAVORITES_SAVE_DELAY = 30
 MAX_CHAT_ROOMS = 50
 MAX_CONVERSATION_ID = 100
 SUBSCRIBE_REFRESH = timedelta(seconds=10)
@@ -42,6 +47,46 @@ def _entry(hass: HomeAssistant) -> ConfigEntry | None:
         if getattr(entry, "runtime_data", None) is not None:
             return entry
     return None
+
+
+async def _favorites(hass: HomeAssistant) -> FavoriteBook:
+    """The per-user favorite book, loaded once and kept across entry reloads."""
+    data = hass.data.setdefault(DOMAIN, {})
+    book = data.get(_FAVORITES)
+    if book is None:
+        from homeassistant.helpers.storage import Store
+
+        store = data.setdefault(_FAVORITES_STORE, Store(hass, 1, FAVORITES_KEY))
+        try:
+            stored = await store.async_load()
+        except Exception:
+            _LOGGER.warning("Could not read the quick suggestion history", exc_info=True)
+            stored = None
+        book = data.setdefault(_FAVORITES, FavoriteBook(stored))
+    return book
+
+
+def _user_id(connection: websocket_api.ActiveConnection) -> str | None:
+    user = getattr(connection, "user", None)
+    return getattr(user, "id", None)
+
+
+async def _remember_favorite(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, text: str, result: Any
+) -> None:
+    """Remember what the user had done, short, for the quick suggestions."""
+    if not getattr(result, "applied", False) or getattr(result, "error", None):
+        return
+    label = short_label(text, getattr(result, "label", ""))
+    if not label:
+        return
+    from homeassistant.util import dt as dt_util
+
+    book = await _favorites(hass)
+    if book.record(_user_id(connection), label, dt_util.now().hour):
+        store = hass.data[DOMAIN].get(_FAVORITES_STORE)
+        if store is not None:
+            store.async_delay_save(book.as_data, FAVORITES_SAVE_DELAY)
 
 
 def _not_loaded(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
@@ -185,6 +230,32 @@ async def ws_chat(
         connection.send_error(msg["id"], "chat_failed", "Chat failed, see the log")
         return
     connection.send_result(msg["id"], asdict(result))
+    if not msg.get("dry_run"):
+        try:
+            await _remember_favorite(hass, connection, msg["text"], result)
+        except Exception:
+            _LOGGER.debug("Could not remember the quick suggestion", exc_info=True)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "lightcompanion/suggestions",
+        vol.Optional("language"): vol.Any(None, vol.All(str, vol.Length(max=20))),
+    }
+)
+@websocket_api.async_response
+async def ws_suggestions(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Quick suggestions: the user's own favorites, then what fits the home right now."""
+    situation = async_situation(hass)
+    try:
+        favorites = (await _favorites(hass)).top(_user_id(connection), situation.hour)
+    except Exception:
+        _LOGGER.debug("Quick suggestion history unavailable", exc_info=True)
+        favorites = []
+    items = build_suggestions(situation, favorites, msg.get("language"))
+    connection.send_result(msg["id"], {"suggestions": [item.as_dict() for item in items]})
 
 
 @websocket_api.websocket_command(
@@ -351,6 +422,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_settings_get,
         ws_settings_set,
         ws_subscribe,
+        ws_suggestions,
     ):
         websocket_api.async_register_command(hass, handler)
     store[_REGISTERED] = True
