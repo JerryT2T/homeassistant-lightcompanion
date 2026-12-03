@@ -34,6 +34,8 @@ const STRINGS = {
     aiBudgetTip: "AI calls this hour",
     favTip: "You use this often",
     voiceKeyboard: "Voice input needs a secure (HTTPS) connection here. Tap the microphone on your keyboard to dictate instead.",
+    voiceHttps: "The browser blocks the microphone on this plain HTTP address. Open Home Assistant through its HTTPS address (e.g. your Home Assistant Cloud link) to talk to the lights.",
+    voiceNoPipeline: "Voice needs an Assist pipeline with Light Companion. An administrator opens the card once to set it up.",
     rateLimitedNote: "AI limit reached — the current effect keeps running",
     notLoaded: "Light Companion is not loaded. Check Settings → Devices & services → Light Companion.",
     noAreas: "No room with lights found.",
@@ -134,6 +136,8 @@ const STRINGS = {
     aiBudgetTip: "KI-Aufrufe in dieser Stunde",
     favTip: "Nutzt du oft",
     voiceKeyboard: "Die Spracheingabe der Karte braucht hier eine sichere Verbindung (HTTPS). Tippe stattdessen aufs Mikrofon deiner Tastatur und diktiere.",
+    voiceHttps: "Der Browser sperrt das Mikrofon auf dieser http-Adresse. Öffne Home Assistant über die HTTPS-Adresse (z. B. deinen Home-Assistant-Cloud-Link), dann klappt die Spracheingabe.",
+    voiceNoPipeline: "Für die Spracheingabe fehlt die Assist-Pipeline mit Light Companion. Ein Administrator muss die Karte einmal öffnen, um sie anzulegen.",
     rateLimitedNote: "KI-Limit erreicht — der aktuelle Effekt läuft weiter",
     notLoaded: "Light Companion ist nicht geladen. Prüfe Einstellungen → Geräte & Dienste → Light Companion.",
     noAreas: "Kein Raum mit Lichtern gefunden.",
@@ -697,6 +701,18 @@ class LightCompanionCard extends HTMLElement {
     } catch (_e) { /* older backend: no history */ }
   }
 
+  async _reloadHistory() {
+    if (this._busy || this._reloading) return;
+    this._reloading = true;
+    try {
+      const thread = this._thread;
+      this._thread = [];
+      await this._loadHistory();
+      if (!this._thread.length) this._thread = thread;
+      this._renderAll();
+    } finally { this._reloading = false; }
+  }
+
   _scheduleRetry() {
     clearTimeout(this._retryTimer);
     if (!this._connected) return;
@@ -710,6 +726,8 @@ class LightCompanionCard extends HTMLElement {
       const unsub = await this._hass.connection.subscribeMessage((msg) => {
         this._status = { engine: msg?.engine || {}, planner: msg?.planner || {} };
         this._renderStatus();
+        // A wish spoken in the app's Assist dialog lands in the same chat: show it here.
+        if (this._appVoiceAt && Date.now() - this._appVoiceAt < 5 * 60 * 1000) this._reloadHistory();
       }, { type: "lightcompanion/subscribe" });
       if (gen !== this._subGen || !this._connected) { unsub(); return; }
       this._unsub = unsub;
@@ -1097,8 +1115,61 @@ class LightCompanionCard extends HTMLElement {
     this._elInput.placeholder = on ? t("listening") : this._placeholder();
   }
 
+  /* The Home Assistant app records audio natively: its Assist dialog works even where the
+     page itself may not use the microphone (plain HTTP). */
+  _appAssist() {
+    const ext = this._hass?.auth?.external;
+    return ext && ext.config?.hasAssist && typeof ext.fireMessage === "function" ? ext : null;
+  }
+
+  _agentEntity() {
+    const ents = this._hass?.entities || {};
+    return Object.keys(ents).find((id) => id.startsWith("conversation.") && ents[id]?.platform === "lightcompanion") || null;
+  }
+
+  /* The Assist pipeline whose agent is Light Companion; created once (admins) from the
+     preferred pipeline's speech settings. */
+  async _voicePipeline() {
+    const agent = this._agentEntity();
+    if (!agent) return null;
+    const res = await this._hass.callWS({ type: "assist_pipeline/pipeline/list" });
+    const list = Array.isArray(res?.pipelines) ? res.pipelines : [];
+    const own = list.find((p) => p.conversation_engine === agent);
+    if (own) return own.id;
+    if (!this._hass.user?.is_admin) return null;
+    const base = list.find((p) => p.id === res?.preferred_pipeline) || list[0] || {};
+    const lang = String(this._hass?.locale?.language || this._hass?.language || "en").split("-")[0];
+    const created = await this._hass.callWS({
+      type: "assist_pipeline/pipeline/create",
+      name: "Light Companion",
+      language: base.language || lang,
+      conversation_engine: agent,
+      conversation_language: base.conversation_language || base.language || lang,
+      stt_engine: base.stt_engine ?? null,
+      stt_language: base.stt_language ?? null,
+      tts_engine: base.tts_engine ?? null,
+      tts_language: base.tts_language ?? null,
+      tts_voice: base.tts_voice ?? null,
+      wake_word_entity: null,
+      wake_word_id: null,
+      prefer_local_intents: false,
+    });
+    return created?.id || null;
+  }
+
+  async _startAppAssist(ext) {
+    const t = makeT(this._hass);
+    let pipelineId = null;
+    try { pipelineId = await this._voicePipeline(); } catch (err) { console.debug("lightcompanion: no voice pipeline", err); }
+    if (!pipelineId) { this._push("bot", t("voiceNoPipeline"), true); return; }
+    this._appVoiceAt = Date.now();
+    ext.fireMessage({ type: "assist/show", payload: { pipeline_id: pipelineId, start_listening: true } });
+  }
+
   async _startVoice() {
     const t = makeT(this._hass);
+    const app = !window.isSecureContext ? this._appAssist() : null;
+    if (app) { await this._startAppAssist(app); return; }
     const canAssist = window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode && this._hass?.connection?.socket;
     if (canAssist) {
       try {
@@ -1118,6 +1189,7 @@ class LightCompanionCard extends HTMLElement {
   _voiceUnavailable() {
     const t = makeT(this._hass);
     const secure = window.isSecureContext;
+    if (!secure && !this._touch()) { this._push("bot", t("voiceHttps"), true); return; }
     if (this._touch()) {
       this._elInput.focus();
       if (!this._voiceHinted) {
@@ -1246,7 +1318,8 @@ class LightCompanionCard extends HTMLElement {
 
   _startSpeech() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return false;
+    // Without a secure context the browser refuses the microphone ("not-allowed").
+    if (!SR || !window.isSecureContext) return false;
     const rec = new SR();
     rec.lang = this._hass?.locale?.language || this._hass?.language || "en";
     rec.interimResults = true;
@@ -1258,7 +1331,12 @@ class LightCompanionCard extends HTMLElement {
       for (const r of e.results) { txt += r[0].transcript; if (r.isFinal) finalText = txt; }
       this._elInput.value = txt;
     };
-    rec.onerror = () => done();
+    rec.onerror = (e) => {
+      const blocked = e?.error === "not-allowed" || e?.error === "service-not-allowed" || e?.error === "audio-capture";
+      this._voice = null;
+      done();
+      if (blocked) this._voiceUnavailable();
+    };
     rec.onend = () => {
       const had = this._voice;
       done();

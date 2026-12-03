@@ -6,7 +6,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "lightcompanion"
 VERSION = "1.3.1"
-PLATFORMS = [Platform.SWITCH]
+PLATFORMS = [Platform.CONVERSATION, Platform.SWITCH]
 FRONTEND_URL_BASE = "/lightcompanion_static"
 CARD_JS = "lightcompanion-card.js"
 PANEL_JS = "lightcompanion-panel.js"
