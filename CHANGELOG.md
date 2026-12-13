@@ -2,6 +2,11 @@
 
 All notable changes to Light Companion are documented in this file.
 
+## [1.4.1] — 2026-12-13
+
+### Added
+- `brand/icon.png` and `brand/promo.jpg`: app icon and store-style promo image, shown on the jerry-tools hub.
+
 ## [1.4.0] — 2026-12-04
 
 ### Added
