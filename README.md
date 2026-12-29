@@ -54,8 +54,9 @@ up to three suggestions and the input. It grows with the chat.
 ### Suggestions
 
 The chips under the hint fit the moment (time of day, weather, lights that are on, music). What you
-asked for before joins them once you have used it twice; questions and complaints are never
-remembered. The ✕ on such a chip removes it for good.
+asked for before joins them once you have used it twice, in your own words, so a tap repeats exactly
+that command (a long request is kept under a short summary). Questions, complaints and a plain
+"thanks" are never remembered. The ✕ on such a chip removes it for good.
 
 ### Rooms
 

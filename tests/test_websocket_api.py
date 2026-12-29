@@ -130,14 +130,20 @@ async def test_chat_stores_only_repeatable_commands(
     turns = [
         ("Sehe das nicht?", _Result(label="Heller")),
         ("Kino bitte", _Result(applied=False)),
-        ("mach es im Wohnzimmer gemütlich", _Result(label="Wohnzimmer gemütlich")),
+        ("Bad 20 % rot", _Result(label="Rotes Badlicht")),
+        (
+            "mach es bitte heute Abend im ganzen Wohnzimmer richtig gemütlich und warm",
+            _Result(label="Wohnzimmer gemütlich"),
+        ),
     ]
     for msg_id, (text, result) in enumerate(turns, 1):
         mock_runtime.planner.async_converse = AsyncMock(return_value=result)
         ws.ws_chat(hass, _conn(), {"id": msg_id, "text": text})
         await hass.async_block_till_done()
     book = await ws._favorites(hass)
-    assert [i["label"] for i in book.as_data()["users"]["u1"]] == ["Wohnzimmer gemütlich"]
+    # Short commands are kept in the user's own words, a long one under the AI's label.
+    labels = [i["label"] for i in book.as_data()["users"]["u1"]]
+    assert labels == ["Bad 20 % rot", "Wohnzimmer gemütlich"]
 
 
 async def test_suggestions_forget(hass: HomeAssistant) -> None:

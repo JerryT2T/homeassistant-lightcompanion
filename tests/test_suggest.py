@@ -135,6 +135,14 @@ def test_favorite_book_round_trip_and_case_merge() -> None:
         "No, the other one",
         "It doesn't work",
         "that\u2019s wrong",
+        "ich sehe gar nichts",
+        "es tut sich nichts",
+        "falscher Raum",
+        "nö",
+        "Danke",
+        "ok.",
+        "Wann geht das Licht aus",
+        "wrong room",
     ],
 )
 def test_questions_and_complaints_are_not_storable(text: str) -> None:
@@ -151,17 +159,40 @@ def test_questions_and_complaints_are_not_storable(text: str) -> None:
         "make the kitchen warm",
         "warmes Licht",
         "no blue light",
+        "Wie im Kino",
+        "was Gemütliches",
+        "When I watch TV dim the lights",
+        "Licht aus, nicht das im Flur",
+        "No. 5 lamp on",
     ],
 )
 def test_plain_commands_are_storable(text: str) -> None:
     assert is_storable_command(text)
 
 
-def test_favorite_label_prefers_the_ai_summary() -> None:
-    assert favorite_label("mach bitte das Licht im Bad aus", "Bad aus.") == "Bad aus"
+def test_favorite_label_keeps_short_own_words() -> None:
+    # The tap must repeat the command as it was given: room, value and all.
+    assert favorite_label("Bad 20 % rot", "Rotes Badlicht") == "Bad 20 % rot"
     assert favorite_label("Licht im Bad aus!", "") == "Licht im Bad aus"
     assert favorite_label("alles aus", "Was ist an?") == "alles aus"
     assert favorite_label("Sehe das nicht?", "Licht heller") == ""
+
+
+def test_favorite_label_uses_the_ai_summary_for_long_input() -> None:
+    text = "mach bitte im ganzen Erdgeschoss ein warmes und gedimmtes Licht für den Abend"
+    assert favorite_label(text, "Warmes Licht unten.") == "Warmes Licht unten"
+    assert favorite_label(text, "Was ist an?") == ""
+    assert favorite_label(text, "") == ""
+
+
+def test_same_command_with_changing_ai_labels_is_one_entry() -> None:
+    book = FavoriteBook()
+    for ai_label in ("Rotes Badlicht", "Bad rot gedimmt"):
+        book.record("u1", favorite_label("Bad 20 % rot", ai_label), 20)
+    assert book.top("u1", 20) == ["Bad 20 % rot"]
+    # A tap sends the stored label back; it counts on the same entry.
+    book.record("u1", favorite_label("Bad 20 % rot", "Badlicht"), 20)
+    assert [i["count"] for i in book.as_data()["users"]["u1"]] == [3]
 
 
 def test_favorite_book_offers_only_repeated_entries() -> None:
@@ -191,10 +222,38 @@ def test_favorite_book_forget() -> None:
     assert not book.forget("u1", "Kino an")
 
 
-def test_favorite_book_cleans_unstorable_entries_on_load() -> None:
+def test_favorite_book_hides_stored_questions_without_deleting_them() -> None:
     items = [{"label": "Sehe das nicht?", "count": 5}, {"label": "Kino an", "count": 2}]
     book = FavoriteBook({"users": {"u1": items}})
-    assert [i["label"] for i in book.as_data()["users"]["u1"]] == ["Kino an"]
+    assert book.top("u1", 20) == ["Kino an"]
+    # Kept in the file: a later, better filter can still bring a misjudged entry back.
+    assert len(book.as_data()["users"]["u1"]) == 2
+    assert book.forget("u1", "Sehe das nicht?")
+
+
+def test_favorite_book_repairs_damaged_entries_on_load() -> None:
+    items = [
+        {"label": "Kino an"},  # no count, hours or last
+        {"label": "Party", "count": None, "hours": [None] * 24, "last": "gestern"},
+        {"label": "Lesen", "count": 3, "hours": [1, 2], "last": 5},
+        {"label": "   "},
+        {"count": 4},
+        "junk",
+    ]
+    book = FavoriteBook({"users": {"u1": items}})
+    stored = book.as_data()["users"]["u1"]
+    assert [i["label"] for i in stored] == ["Kino an", "Party", "Lesen"]
+    assert all(len(i["hours"]) == 24 and isinstance(i["count"], int) for i in stored)
+    assert book.top("u1", 20) == ["Lesen"]
+    assert book.record("u1", "Kino an", 20)  # counts from zero instead of raising
+
+
+def test_favorite_book_full_of_damaged_entries_still_records() -> None:
+    items = [{"label": f"Alt {n}"} for n in range(suggest.MAX_FAVORITES_PER_USER)]
+    book = FavoriteBook({"users": {"u1": items}})
+    assert book.record("u1", "Neu", 20)
+    labels = [i["label"] for i in book.as_data()["users"]["u1"]]
+    assert len(labels) == suggest.MAX_FAVORITES_PER_USER and "Neu" in labels
 
 
 def test_favorite_book_keeps_a_new_entry_when_full() -> None:

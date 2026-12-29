@@ -14,7 +14,7 @@ All notable changes to Light Companion are documented in this file.
 ### Changed
 - Without a conversation the card is compact (header, hint, up to three wrapped suggestions, input) and grows with the chat, instead of always taking the full height
 - The card's colors come from its own tokens, which a theme can override through `--lightcompanion-*` variables. They no longer depend on the theme's primary, secondary background and divider colors
-- A learned suggestion is offered once it was used twice, and is stored under the short label the AI gave it
+- A learned suggestion is offered once it was used twice. It is kept in your own words, so a tap repeats exactly that command; only a long request is kept under the AI's short summary
 - Buttons and the input are 44 px high with 22 px icons; the input text is 16 px, so phones do not zoom in
 - The AI call counter is shown from 80 % of the hourly limit on
 
@@ -22,8 +22,9 @@ All notable changes to Light Companion are documented in this file.
 - Microphone, send and settings icons were black on dark themes
 - With the keyboard open the card snapped back and jumped to the newest message whenever the page was scrolled
 - The message list kept the page from scrolling when it reached its end
-- Questions and complaints ("Sehe das nicht?") were remembered as one-tap suggestions; stored ones are dropped on the next start
+- Questions and complaints ("Sehe das nicht?") were remembered as one-tap suggestions; stored ones are no longer offered
 - On themes with a grey primary color the input had no visible focus and too little contrast, and user and assistant bubbles looked the same
+- A damaged entry in the suggestion store (a missing count or hour list) could stop new suggestions from being saved
 
 ## [1.4.1] — 2026-12-13
 
