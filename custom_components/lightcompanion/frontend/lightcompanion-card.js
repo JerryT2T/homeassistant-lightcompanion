@@ -5,12 +5,18 @@ const EDITOR_TAG = "lightcompanion-card-editor";
 const DESKTOP_QUERY = "(min-width: 870px) and (hover: hover) and (pointer: fine)";
 const MAX_DOTS = 36; // per-light dots are hidden when the view covers more lights
 const MAX_STATUS_ROOMS = 3;
+const MAX_SUGGESTIONS = 3;
+const METER_FROM = 0.8; // the AI budget is only worth showing when it runs out
+const PHONE_QUERY = "(pointer: coarse) and (max-width: 699.98px)";
+const APPEARANCES = ["theme", "glass"];
+const FULLSCREEN_MODES = ["auto", "always", "never"];
+const KEYBOARD_MIN = 120; // px the visual viewport loses when an on-screen keyboard opens
 
 /* ------------------------------------------------------------------ i18n */
 
 const STRINGS = {
   en: {
-    placeholder: "What should the light do, and where?",
+    placeholder: "What should the light do?",
     roomsHint: "Just say it: rooms, floors, lamps, a mood, a duration. I ask if something is unclear.",
     newChat: "New chat",
     wholeHome: "Whole home",
@@ -41,8 +47,12 @@ const STRINGS = {
     noAreas: "No room with lights found.",
     emptyHint: "Tell me what you want and where.",
     thinking: "Thinking",
-    avg: "Average color",
-    off: "off",
+    lightsOnOne: "1 light on",
+    lightsOnMany: "{n} lights on",
+    allOff: "All off",
+    forget: "Remove suggestion",
+    forgetFail: "The suggestion could not be removed.",
+    closeChat: "Close chat",
     suggestions: ["Cozy warm evening", "Bright light for 30 minutes", "Disco like the music, but dark colors", "Lights off everywhere"],
     "err.rate_limited": "The AI call limit for this hour is used up. Try again later or raise the limit in the settings.",
     "err.invalid_plan": "I could not turn that into a safe light plan. Nothing was changed — try rephrasing.",
@@ -110,9 +120,16 @@ const STRINGS = {
     "prov.google": "Google Gemini",
     eArea: "Room of this card (optional)",
     eAuto: "None (the AI works it out)",
+    eAppearance: "Appearance",
+    eTheme: "Follow the theme",
+    eGlass: "Glass with amber",
+    eFullscreen: "Full-screen chat",
+    eFsAuto: "Automatic (phones)",
+    eFsAlways: "Always",
+    eFsNever: "Never",
   },
   de: {
-    placeholder: "Was soll das Licht tun, und wo?",
+    placeholder: "Was soll das Licht tun?",
     roomsHint: "Sag es einfach: Räume, Etagen, Lampen, eine Stimmung, eine Dauer. Wenn etwas unklar ist, frage ich nach.",
     newChat: "Neuer Chat",
     wholeHome: "Ganzes Zuhause",
@@ -143,8 +160,12 @@ const STRINGS = {
     noAreas: "Kein Raum mit Lichtern gefunden.",
     emptyHint: "Sag mir, was du möchtest und wo.",
     thinking: "Denke nach",
-    avg: "Durchschnittsfarbe",
-    off: "aus",
+    lightsOnOne: "1 Licht an",
+    lightsOnMany: "{n} Lichter an",
+    allOff: "Alles aus",
+    forget: "Vorschlag löschen",
+    forgetFail: "Der Vorschlag konnte nicht gelöscht werden.",
+    closeChat: "Chat schließen",
     suggestions: ["Gemütlicher warmer Abend", "Helles Licht für 30 Minuten", "Disco passend zur Musik, aber dunkle Farben", "Überall Licht aus"],
     "err.rate_limited": "Das KI-Limit für diese Stunde ist aufgebraucht. Versuche es später oder erhöhe das Limit in den Einstellungen.",
     "err.invalid_plan": "Daraus konnte ich keinen sicheren Lichtplan machen. Es wurde nichts geändert — formuliere es anders.",
@@ -212,6 +233,13 @@ const STRINGS = {
     "prov.google": "Google Gemini",
     eArea: "Raum dieser Karte (optional)",
     eAuto: "Keiner (die KI leitet ihn ab)",
+    eAppearance: "Aussehen",
+    eTheme: "Wie das Theme",
+    eGlass: "Glas mit Bernstein",
+    eFullscreen: "Chat im Vollbild",
+    eFsAuto: "Automatisch (Handy)",
+    eFsAlways: "Immer",
+    eFsNever: "Nie",
   },
 };
 
@@ -263,7 +291,7 @@ function hsToRgb(hue, sat) {
   return [r + m, g + m, b + m].map((v) => Math.round(v * 255));
 }
 
-const OFF_RGB = [74, 78, 90];
+const OFF_RGB = [96, 96, 96];
 
 /** Color of one light entity state: {on, rgb, weight}. */
 function lightColor(state) {
@@ -292,7 +320,25 @@ function averageColor(lights) {
 }
 
 const css = (rgb) => `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
-const hex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+
+/** Lights that are on, each counted once: groups stand for their members. */
+function countLightsOn(infos, states, excluded) {
+  const leaves = new Set();
+  const opaque = []; // groups that do not tell their members
+  const visit = (id, isGroup, seen) => {
+    if (seen.has(id) || excluded.has(id)) return;
+    const members = states[id]?.attributes?.entity_id;
+    if (Array.isArray(members) && members.length) {
+      const next = new Set(seen).add(id);
+      for (const m of members) if (String(m).startsWith("light.")) visit(m, false, next);
+    } else if (isGroup) opaque.push(id);
+    else leaves.add(id);
+  };
+  for (const l of infos) visit(l.entity_id, !!l.is_group || !!states[l.entity_id]?.attributes?.is_hue_group, new Set());
+  return (leaves.size ? [...leaves] : opaque).filter((id) => states[id]?.state === "on").length;
+}
+
+const atEnd = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
 
 function errorCode(err) {
   if (!err) return "generic";
@@ -337,183 +383,227 @@ registerProcessor("lc-pcm", LcPcm);
 /* -------------------------------------------------------------------- CSS */
 
 const STYLE = `
-:host { display: block; height: 100%; }
-* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--divider-color, #888) transparent; }
+/* Tokens. Neutrals are tints of the text color, so they hold on any theme, light or dark;
+   primary / secondary background / divider are never used. Override: --lightcompanion-*. */
+:host {
+  --lc-text: var(--lightcompanion-text, var(--primary-text-color, #212121));
+  --lc-muted: var(--lightcompanion-muted, color-mix(in srgb, var(--lc-text) 78%, transparent));
+  --lc-line: var(--lightcompanion-line, color-mix(in srgb, var(--lc-text) 16%, transparent));
+  --lc-control-line: var(--lightcompanion-control-line, color-mix(in srgb, var(--lc-text) 30%, transparent));
+  --lc-field: var(--lightcompanion-field, color-mix(in srgb, var(--lc-text) 8%, transparent));
+  --lc-hover: var(--lightcompanion-hover, color-mix(in srgb, var(--lc-text) 14%, transparent));
+  --lc-focus: var(--lightcompanion-focus, color-mix(in srgb, var(--lc-text) 85%, transparent));
+  --lc-off: var(--lightcompanion-off, color-mix(in srgb, var(--lc-text) 50%, transparent));
+  --lc-accent: var(--lightcompanion-accent, var(--accent-color, #ffc107));
+  --lc-accent-fill: var(--lightcompanion-accent-fill, color-mix(in srgb, var(--lc-accent) 16%, transparent));
+  --lc-accent-line: var(--lightcompanion-accent-line, color-mix(in srgb, var(--lc-accent) 45%, transparent));
+  --lc-accent-ink: var(--lightcompanion-accent-ink, color-mix(in srgb, var(--lc-accent) 45%, var(--lc-text)));
+  --lc-error: var(--lightcompanion-error, var(--error-color, #e53935));
+  --lc-error-fill: var(--lightcompanion-error-fill, color-mix(in srgb, var(--lc-error) 14%, transparent));
+  --lc-error-line: var(--lightcompanion-error-line, color-mix(in srgb, var(--lc-error) 45%, transparent));
+  --lc-error-ink: var(--lightcompanion-error-ink, color-mix(in srgb, var(--lc-error) 40%, var(--lc-text)));
+  --lc-sheet: var(--lightcompanion-sheet, var(--card-background-color, #fff));
+  --lc-control-radius: var(--lightcompanion-control-radius, 14px);
+  --lc-max: var(--lightcompanion-max-height, clamp(420px, calc(100dvh - 150px), 580px));
+  display: flex; flex-direction: column; height: 100%; container-type: inline-size; color: var(--lc-text);
+}
+/* glass: translucent surface for dashboards with a dark (or image) background */
+:host([data-appearance="glass"]) {
+  --lc-accent: var(--lightcompanion-accent, #ffc107);
+  --lc-accent-fill: var(--lightcompanion-accent-fill, color-mix(in srgb, var(--lc-accent) 14%, transparent));
+  --lc-accent-line: var(--lightcompanion-accent-line, color-mix(in srgb, var(--lc-accent) 38%, transparent));
+  --lc-error: var(--lightcompanion-error, #e53935);
+  --lc-surface: var(--lightcompanion-surface, color-mix(in srgb, var(--lc-text) 6%, transparent));
+  --lc-line: var(--lightcompanion-line, color-mix(in srgb, var(--lc-text) 12%, transparent));
+  --lc-radius: var(--lightcompanion-radius, 14px);
+  --lc-shadow: var(--lightcompanion-shadow, none);
+}
+:host([data-appearance="glass"][data-tone="dark"]) { --lc-sheet: var(--lightcompanion-sheet, #0e1620); }
+:host([data-appearance="glass"]) ha-card { background: var(--lc-surface); border: 1px solid var(--lc-line); border-radius: var(--lc-radius); box-shadow: var(--lc-shadow); }
+:host([data-tone="dark"]) { color-scheme: dark; }
+:host([data-tone="light"]) { color-scheme: light; }
+
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--lc-off) transparent; }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
-*::-webkit-scrollbar-thumb { background: var(--divider-color, #888); border-radius: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--lc-off); border-radius: 8px; }
 *::-webkit-scrollbar-track { background: transparent; }
-ha-card { display: flex; flex-direction: column; overflow: hidden; position: relative; isolation: isolate; }
 [hidden] { display: none !important; }
+svg { fill: currentColor; flex: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--lc-focus); outline-offset: 2px; }
 
 /* tooltips: app-styled, label tier (delayed), hover-capable devices only */
 [data-tip] { position: relative; }
 @media (hover: hover) {
   [data-tip]::after {
     content: attr(data-tip); position: absolute; z-index: 20; right: 0; top: calc(100% + 6px);
-    background: var(--primary-text-color); color: var(--card-background-color);
-    font-size: 12px; line-height: 1; padding: 6px 8px; border-radius: 6px; white-space: nowrap;
-    opacity: 0; pointer-events: none; transition: opacity .12s ease 0s;
+    background: linear-gradient(var(--lc-hover), var(--lc-hover)), var(--lc-sheet); color: var(--lc-text); border: 1px solid var(--lc-control-line);
+    font-size: 12px; font-weight: 400; line-height: 1; padding: 6px 8px; border-radius: 6px; white-space: nowrap;
+    opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease 0s;
   }
   [data-tip].tip-up::after { top: auto; bottom: calc(100% + 6px); }
   [data-tip].tip-c::after { right: auto; left: 50%; transform: translateX(-50%); }
-  [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: .94; transition-delay: .5s; }
+  [data-tip].tip-l::after { right: auto; left: 0; }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: .5s; }
 }
 
-/* layout: a control side (orb, room, status) and the chat. Narrow: the side is one compact
-   header row. Wide (container >= 700px): the side is a column left of the chat. */
-:host { container-type: inline-size; }
-ha-card { --lc-h: clamp(420px, calc(100dvh - 150px), 580px); height: 100%; min-height: var(--lc-h); max-height: var(--lc-h); }
-:host([fill]) ha-card { min-height: 0; max-height: none; }
+/* layout: the header (orb, room, lights on, status) and the chat. The card is as high as its
+   content up to --lc-max; from there on the message list scrolls. */
+ha-card { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: var(--lc-max); overflow: hidden; position: relative; isolation: isolate; color: var(--lc-text); }
+:host([fill]) ha-card { flex: 1 1 auto; max-height: none; }
 .side { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "orb info tools" "status status status"; align-items: center; column-gap: 12px; padding: 12px 12px 10px; }
-.chat { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.tools { grid-area: tools; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; align-self: start; }
-.tools .row { display: flex; gap: 6px; }
-.iconbtn.sm { width: 40px; height: 40px; border-color: transparent; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
-.iconbtn.sm:hover { background: color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
-.iconbtn.sm svg { width: 20px; height: 20px; }
-.meter { font-size: 11px; line-height: 1; color: var(--secondary-text-color); opacity: .75; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 2px 2px; }
-.meter.warn { color: var(--warning-color, #b26a00); opacity: 1; }
-.meter.bad { color: var(--error-color, #db4437); opacity: 1; }
-.side > .meter { display: none; }
-.orbwrap { grid-area: orb; position: relative; width: 56px; aspect-ratio: 1; display: grid; place-items: center; }
+  grid-template-areas: "orb info tools" "status status status"; align-items: center; align-content: start; column-gap: 12px; padding: 12px; }
+.chat { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.tools { grid-area: tools; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.tools .row { gap: 6px; }
+.meter { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 2px; }
+.meter.warn { color: var(--lc-accent-ink); }
+.meter.bad { color: var(--lc-error-ink); }
+.orbwrap { grid-area: orb; position: relative; width: 52px; aspect-ratio: 1; display: grid; place-items: center; }
 .halo { position: absolute; inset: -90%; border-radius: 50%; filter: blur(28px); opacity: 0; pointer-events: none; z-index: 0;
   transition: background-color 1.2s ease, opacity 1.2s ease; }
-.orb { --gs: 56px; position: relative; z-index: 1; width: 100%; height: 100%; border-radius: 50%; transition: background-color 1.2s ease, box-shadow 1.2s ease, opacity 1.2s ease, transform 1.2s ease;
+.orb { --gs: 52px; position: relative; z-index: 1; width: 100%; height: 100%; border-radius: 50%; transition: background-color 1.2s ease, box-shadow 1.2s ease, opacity 1.2s ease, transform 1.2s ease;
   box-shadow: 0 0 calc(var(--gs) * (.22 + var(--lvl, 0) * .3)) calc(var(--gs) * (.03 + var(--lvl, 0) * .06)) color-mix(in srgb, var(--col, transparent) calc(30% + var(--lvl, 0) * 40%), transparent); }
 .orb.off { box-shadow: none; }
 .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
   background: radial-gradient(circle at 32% 26%, rgba(255,255,255,.55), rgba(255,255,255,0) 52%), radial-gradient(circle at 70% 80%, rgba(0,0,0,.22), rgba(0,0,0,0) 60%); }
 .orb.running { animation: breathe 4s ease-in-out infinite; }
 @keyframes breathe { 50% { transform: scale(1.045); } }
-.info { grid-area: info; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.where { font-size: 16px; font-weight: 600; color: var(--primary-text-color); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
-.sub { font-size: 12.5px; color: var(--secondary-text-color); display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
-.sub .lbl { display: none; }
-.sub .hex { font-variant-numeric: tabular-nums; letter-spacing: .03em; color: var(--primary-text-color); font-weight: 500; }
-.sub .sep { opacity: .5; }
+.info { grid-area: info; position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.where { font-size: 16px; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
+.sub { font-size: 14px; line-height: 1.3; color: var(--lc-muted); display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.sub .count { font-variant-numeric: tabular-nums; }
 .sub .state { overflow: hidden; text-overflow: ellipsis; }
-.dots { display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; min-height: 10px; margin-top: 3px; }
+.dots { display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; min-height: 10px; margin-top: 4px; }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid transparent; transition: background-color 1s ease, box-shadow 1s ease; cursor: default; }
-.dot.off { background: transparent !important; border-color: var(--divider-color); box-shadow: none !important; }
+.dot.off { background: transparent !important; border-color: var(--lc-off); box-shadow: none !important; }
 
-.status { grid-area: status; display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--secondary-text-color); min-width: 0; }
+.status { grid-area: status; position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; min-width: 0; }
 .status:empty { display: none; }
-.status .pills { display: flex; gap: 6px; overflow-x: auto; min-width: 0; flex: 1 1 auto; scrollbar-width: none; }
-.status .pills::-webkit-scrollbar { display: none; }
-.pill { flex: none; border: 1px solid var(--divider-color); border-radius: 999px; padding: 5px 10px; display: inline-flex; gap: 6px; align-items: center; background: transparent; white-space: nowrap; }
-.pill.warn { color: var(--warning-color, #b26a00); border-color: currentColor; }
-.pill.live { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); border-color: color-mix(in srgb, var(--primary-color) 40%, transparent); }
-.pill.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--primary-color); animation: breathe 2s ease-in-out infinite; }
-.stopbtn { flex: none; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--error-color, #db4437); color: var(--error-color, #db4437); background: transparent; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
-.stopbtn svg { width: 16px; height: 16px; fill: currentColor; }
-.stopbtn:hover { background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent); }
+.status .pills { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1 1 200px; }
+.pill { max-width: 100%; border: 1px solid var(--lc-line); border-radius: var(--lc-control-radius); padding: 5px 10px; display: inline-flex; gap: 8px; align-items: center; color: var(--lc-muted); overflow-wrap: anywhere; }
+.pill.warn { color: var(--lc-accent-ink); border-color: var(--lc-accent-line); }
+.pill.live { color: var(--lc-text); background: var(--lc-accent-fill); border-color: var(--lc-accent-line); }
+.pill.live::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--lc-accent); animation: breathe 2s ease-in-out infinite; }
+.stopbtn { flex: none; min-height: 44px; padding: 0 14px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-error-line); color: var(--lc-error-ink); background: var(--lc-error-fill); font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
+.stopbtn svg { width: 18px; height: 18px; }
+.stopbtn:hover { background: color-mix(in srgb, var(--lc-error) 24%, transparent); }
 
-.msgs { flex: 1 1 auto; min-height: 60px; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--divider-color); }
-.bubble { max-width: 86%; padding: 9px 13px; border-radius: 16px; line-height: 1.4; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bubble.user { align-self: flex-end; background: var(--primary-color); color: var(--text-primary-color, #fff); border-bottom-right-radius: 5px; }
-.bubble.bot { align-self: flex-start; background: var(--secondary-background-color); color: var(--primary-text-color); border-bottom-left-radius: 5px; }
-.bubble.err { background: color-mix(in srgb, var(--error-color, #db4437) 14%, var(--card-background-color)); border: 1px solid color-mix(in srgb, var(--error-color, #db4437) 45%, transparent); }
-.typing span { display: inline-block; width: 6px; height: 6px; margin: 0 2px; border-radius: 50%; background: var(--secondary-text-color); animation: blink 1.2s infinite both; }
+.msgs { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: auto; padding: 12px 12px 4px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--lc-line); }
+.msgs:empty { display: none; }
+.msgs > * { flex: none; }
+.bubble { max-width: min(86%, 72ch); padding: 9px 13px; border-radius: 14px; border: 1px solid var(--lc-line); line-height: 1.4; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble.user { align-self: flex-end; background: var(--lc-accent-fill); border-color: var(--lc-accent-line); border-bottom-right-radius: 5px; }
+.bubble.bot { align-self: flex-start; background: var(--lc-field); border-bottom-left-radius: 5px; }
+.bubble.err { background: var(--lc-error-fill); border-color: var(--lc-error-line); }
+.bubble .tag { display: block; margin-top: 4px; font-size: 12px; color: var(--lc-muted); }
+.typing span { display: inline-block; width: 6px; height: 6px; margin: 0 2px; border-radius: 50%; background: var(--lc-muted); animation: blink 1.2s infinite both; }
 .typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
-.empty { margin-top: auto; display: flex; flex-direction: column; gap: 10px; align-items: center; color: var(--secondary-text-color); text-align: center; padding: 4px 0 2px; }
-.empty .title { font-size: 14px; color: var(--primary-text-color); }
-.empty .help { font-size: 12px; max-width: 46ch; display: none; }
-.sugs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-.sug { border: 1px solid var(--divider-color); background: color-mix(in srgb, var(--primary-text-color) 4%, transparent); color: var(--primary-text-color); border-radius: 999px; padding: 0 14px; min-height: 40px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.sug svg { width: 15px; height: 15px; fill: currentColor; opacity: .6; flex: none; }
-.sug:hover { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-.quick { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.quick .sug { border-color: var(--primary-color); min-height: 44px; }
+.empty { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.empty .title { font-size: 14px; line-height: 1.4; color: var(--lc-muted); }
+.empty .help { font-size: 14px; line-height: 1.4; max-width: 60ch; color: var(--lc-muted); display: none; }
+.sugs, .quick { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.quick { align-self: flex-start; }
+.chip { display: inline-flex; max-width: 100%; border: 1px solid var(--lc-control-line); background: var(--lc-field); border-radius: var(--lc-control-radius); }
+.chip button { border: 0; background: none; border-radius: calc(var(--lc-control-radius) - 1px); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.chip button:hover { background: var(--lc-hover); }
+.chip .sug { min-width: 44px; padding: 4px 14px; gap: 8px; font-size: 14px; line-height: 1.25; text-align: left; overflow-wrap: anywhere; }
+.chip .sug svg { width: 16px; height: 16px; opacity: .75; }
+.chip.fav .sug { padding-right: 6px; }
+.chip .forget { flex: none; width: 44px; padding: 0; color: var(--lc-muted); }
+.chip .forget svg { width: 18px; height: 18px; }
+.chip .forget:disabled { opacity: .45; cursor: default; }
+.quick .chip { border-color: var(--lc-accent-line); background: var(--lc-accent-fill); }
 
 .composer { flex: none; display: flex; gap: 8px; padding: 8px 12px 12px; align-items: center; }
-.composer input { flex: 1; min-width: 0; min-height: 46px; padding: 0 16px; border-radius: 23px; border: 1px solid var(--divider-color); background: var(--secondary-background-color, var(--card-background-color)); color: var(--primary-text-color); font: inherit; font-size: 16px; }
-.composer input:focus { border-color: var(--primary-color); outline: none; }
-.iconbtn { width: 46px; height: 46px; flex: none; border-radius: 50%; border: 1px solid var(--divider-color); background: transparent; display: grid; place-items: center; padding: 0; transition: background .2s, color .2s; }
-.iconbtn.primary { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
-.iconbtn:disabled { opacity: .45; cursor: default; }
-.iconbtn.rec { background: var(--error-color, #db4437); border-color: var(--error-color, #db4437); color: #fff; animation: breathe 1.2s ease-in-out infinite; }
-.notice { margin: 8px 12px; padding: 10px 12px; border-radius: 10px; background: var(--secondary-background-color); color: var(--secondary-text-color); font-size: 13px; }
+.composer input { flex: 1; min-width: 0; min-height: 44px; padding: 0 14px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; }
+.composer input::placeholder { color: var(--lc-muted); opacity: 1; }
+.composer input:focus { outline: 2px solid var(--lc-focus); outline-offset: 1px; }
+.iconbtn { width: 44px; height: 44px; flex: none; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-line); background: var(--lc-field); display: grid; place-items: center; padding: 0; transition: background .2s, color .2s; }
+.iconbtn:hover { background: var(--lc-hover); }
+.iconbtn svg { width: 22px; height: 22px; }
+.iconbtn.primary { background: var(--lc-accent-fill); border-color: var(--lc-accent-line); color: var(--lc-accent-ink); }
+.iconbtn.primary:hover { background: color-mix(in srgb, var(--lc-accent) 28%, transparent); }
+.iconbtn:disabled { opacity: .5; cursor: default; }
+.iconbtn.rec { background: var(--lc-error-fill); border-color: var(--lc-error-line); color: var(--lc-error-ink); animation: breathe 1.2s ease-in-out infinite; }
+.notice { padding: 10px 12px; border-radius: 10px; background: var(--lc-field); border: 1px solid var(--lc-line); font-size: 14px; line-height: 1.4; }
 
-/* phone: suggestions scroll in one row instead of stacking */
-@container (max-width: 520px) {
-  .sugs { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; max-width: 100%; padding: 0 2px 2px; scrollbar-width: none; }
-  .sugs::-webkit-scrollbar { display: none; }
-  .empty { align-items: stretch; }
-  .composer { padding: 6px 10px 10px; gap: 6px; }
+/* narrow: the idle state line would only be cut off next to the light count */
+@container (max-width: 519.98px) {
+  .sub .sep, .sub .state { display: none; }
 }
-/* keyboard open on a phone: the card fits the visible area, the header shrinks */
-ha-card.kb { min-height: 0; max-height: none; }
-ha-card.kb .side { padding: 8px 10px 6px; }
+/* inline keyboard on touch: the card fits the visible area, the header shrinks */
+ha-card.kb .side { padding: 8px 12px; }
 ha-card.kb .orbwrap { width: 36px; }
 ha-card.kb .orb { --gs: 36px; }
-ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .empty .title { display: none; }
-ha-card.kb .status { margin-top: 6px; }
-ha-card.kb .where { font-size: 15px; }
+ha-card.kb .dots, ha-card.kb .meter { display: none; }
 
-/* wide: side column + chat */
+/* wide: header column left of the chat; still only as high as the content */
 @container (min-width: 700px) {
-  ha-card { --lc-h: 520px; display: grid; grid-template-columns: minmax(240px, 30%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .side { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr auto;
-    grid-template-areas: "tools" "orb" "info" "status" "." "meter"; justify-items: center; align-items: start; row-gap: 0;
-    padding: 14px 16px 12px; border-right: 1px solid var(--divider-color);
-    background: color-mix(in srgb, var(--primary-text-color) 2.5%, transparent); }
-  .tools { justify-self: stretch; flex-direction: row; justify-content: space-between; align-items: center; }
-  .tools .row { width: 100%; }
-  .tools .gear-btn { margin-left: auto; }
-  .tools .meter { display: none; }
-  .newchat::after, .side > .meter::after { right: auto !important; left: 0; }
-  .side > .meter { display: block; grid-area: meter; justify-self: start; }
-  .orbwrap { width: clamp(104px, 12cqw, 140px); margin: 2px 0 14px; }
-  .orb { --gs: 130px; }
-  .halo { inset: -55%; filter: blur(44px); }
-  .info { align-items: center; text-align: center; width: 100%; }
-  .where { white-space: normal; overflow-wrap: anywhere; font-size: 17px; text-align: center; }
-  .sub { flex-wrap: wrap; justify-content: center; white-space: normal; }
-  .sub .lbl { display: inline; }
-  .sub .sep { display: none; }
-  .sub .state { flex-basis: 100%; }
-  .dots { flex-wrap: wrap; justify-content: center; gap: 7px; margin-top: 8px; }
-  .dot { width: 12px; height: 12px; }
-  .status { flex-direction: column; margin-top: 14px; width: 100%; }
-  .status .pills { flex-direction: column; align-items: center; overflow: visible; width: 100%; }
-  .pill { max-width: 100%; white-space: normal; text-align: left; }
-  .msgs { border-top: none; padding: 14px 16px 8px; }
-  .empty .help { display: block; }
+  ha-card { flex-direction: row; align-items: stretch; }
+  .side { flex: 0 0 clamp(250px, 24%, 340px); padding: 16px; border-right: 1px solid var(--lc-line); }
+  .msgs { border-top: 0; padding: 16px 16px 4px; }
   .composer { padding: 8px 16px 16px; }
+  .tools .row { flex-direction: column; }
+  .where { white-space: normal; overflow-wrap: anywhere; }
+  .sub { flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
+  .sub .sep { display: none; }
+  .dots { flex-wrap: wrap; }
+  .status { flex-direction: column; align-items: flex-start; margin-top: 14px; }
+  .status .pills { flex: none; max-width: 100%; }
 }
 
-/* modal */
+/* full-screen chat: a modal <dialog> (top layer); .plain is the fallback without <dialog>.
+   --vv-top / --vv-height follow the visual viewport, so the composer sits on the keyboard. */
+.fs { position: fixed; inset: var(--vv-top, 0px) auto auto 0; z-index: 1000; width: 100%; max-width: none; height: var(--vv-height, 100dvh); max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden;
+  background: linear-gradient(var(--lc-sheet), var(--lc-sheet)), var(--primary-background-color, #fff); color: var(--lc-text); }
+.fs[open], .fs.plain { display: flex; flex-direction: column; }
+.fs::backdrop { background: var(--lc-sheet, #000); }
+.fs > header { flex: none; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--lc-line);
+  padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px)); }
+.fs .titles { flex: 1; min-width: 0; }
+.fs h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.25; }
+.fs .sub { display: block; text-overflow: ellipsis; }
+.fs .chat { width: 100%; max-width: 760px; margin: 0 auto; }
+.fs .msgs, .fs .msgs:empty { display: flex; border-top: 0; overscroll-behavior: contain;
+  padding: 12px calc(12px + env(safe-area-inset-right, 0px)) 12px calc(12px + env(safe-area-inset-left, 0px)); }
+.fs .msgs > :first-child { margin-top: auto; } /* a short chat sits above the composer */
+.fs .empty .help { display: block; }
+.fs .composer { border-top: 1px solid var(--lc-line);
+  padding: 8px calc(12px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
+/* the keyboard covers the home indicator: no inset above it */
+.fs.kb .composer { padding-bottom: 8px; }
+
+/* settings */
 .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1000; display: grid; place-items: center; padding: 16px; }
-.dialog { background: var(--card-background-color); color: var(--primary-text-color); width: min(560px, 100%); max-height: min(86vh, 800px); display: flex; flex-direction: column; border-radius: var(--ha-card-border-radius, 12px); box-shadow: 0 12px 40px rgba(0,0,0,.4); overflow: hidden; }
-.dialog header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--divider-color); }
+.dialog { background: linear-gradient(var(--lc-sheet), var(--lc-sheet)), var(--primary-background-color, #fff); color: var(--lc-text); width: min(560px, 100%); max-height: min(86vh, 800px); display: flex; flex-direction: column; border: 1px solid var(--lc-line); border-radius: 14px; overflow: hidden; }
+.dialog header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--lc-line); }
 .dialog header h2 { margin: 0; font-size: 18px; font-weight: 500; }
 .dialog .body { padding: 8px 16px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
-.dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--divider-color); }
+.dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--lc-line); }
 .field { display: flex; flex-direction: column; gap: 4px; }
-.field > label, .field > .lbl { font-size: 13px; color: var(--secondary-text-color); }
-.field input[type=text], .field input[type=password], .field input[type=number], .field select { min-height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; width: 100%; }
-.field .help { font-size: 12px; color: var(--secondary-text-color); }
-.field .warn { font-size: 12px; color: var(--warning-color, #b26a00); }
+.field > label, .field > .lbl { font-size: 14px; color: var(--lc-muted); }
+.field input[type=text], .field input[type=password], .field select, .dialog textarea { width: 100%; padding: 0 10px; border-radius: 10px; border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; }
+.field input[type=text], .field input[type=password], .field select { min-height: 44px; }
+.field option { background: var(--lc-sheet); color: var(--lc-text); }
+.field .help { font-size: 12px; color: var(--lc-muted); }
+.field .warn { font-size: 12px; color: var(--lc-accent-ink); }
 .row { display: flex; align-items: center; gap: 10px; }
-.row input[type=range] { flex: 1; accent-color: var(--primary-color); }
+.row input[type=range] { flex: 1; min-height: 44px; accent-color: var(--lc-accent); }
 .row output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
-.check { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 14px; }
-.check input { width: 18px; height: 18px; accent-color: var(--primary-color); }
-.list { max-height: 190px; overflow-y: auto; border: 1px solid var(--divider-color); border-radius: 8px; padding: 4px 10px; }
-.list .check small { color: var(--secondary-text-color); }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; }
+.check input { width: 18px; height: 18px; accent-color: var(--lc-accent); }
+.list { max-height: 190px; overflow-y: auto; border: 1px solid var(--lc-line); border-radius: 10px; padding: 4px 10px; }
+.list .check small { color: var(--lc-muted); font-size: 12px; }
 .notes { display: flex; flex-direction: column; gap: 10px; }
-.notes textarea { width: 100%; min-height: 52px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; font-size: 13px; resize: vertical; }
-.list textarea { width: 100%; min-height: 64px; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; font-size: 13px; resize: vertical; }
-.empty .help { font-size: 12px; }
-.bubble .tag { display: block; margin-top: 4px; font-size: 12px; opacity: .7; }
-.btn { min-height: 40px; padding: 0 18px; border-radius: 20px; border: 1px solid var(--divider-color); background: transparent; }
-.btn.primary { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+.dialog textarea { min-height: 64px; padding: 8px 10px; font-size: 14px; resize: vertical; }
+.list textarea { margin: 0 0 8px; }
+.btn { min-height: 44px; padding: 0 18px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-control-line); background: transparent; }
+.btn:hover { background: var(--lc-hover); }
+.btn.primary { background: var(--lc-accent-fill); border-color: var(--lc-accent-line); color: var(--lc-accent-ink); }
 .btn:disabled { opacity: .5; cursor: default; }
-.formerr { color: var(--error-color, #db4437); font-size: 13px; }
+.formerr { color: var(--lc-error-ink); font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition-duration: .01s !important; } }
 `;
 
@@ -577,19 +667,29 @@ class LightCompanionCard extends HTMLElement {
     this._sugTimer = null;
     this._kb = false;
     this._onVv = () => this._fitKeyboard();
+    this._fs = false;
+    this._onFsVv = () => this._fitFullscreen();
+    this._sugError = false;
     this._voiceHinted = false;
     this.attachShadow({ mode: "open" });
   }
 
   setConfig(config) {
-    this._config = { ...(config || {}) };
+    const c = { ...(config || {}) };
+    if (c.appearance !== undefined && !APPEARANCES.includes(c.appearance)) throw new Error(`appearance: use one of ${APPEARANCES.join(", ")}`);
+    if (c.fullscreen !== undefined && !FULLSCREEN_MODES.includes(c.fullscreen)) throw new Error(`fullscreen: use one of ${FULLSCREEN_MODES.join(", ")}`);
+    this._config = c;
+    this.dataset.appearance = c.appearance || "theme";
     this._renderAll();
   }
 
   set hass(hass) {
     const first = !this._hass;
+    const themed = this._hass?.themes !== hass?.themes || this._hass?.selectedTheme !== hass?.selectedTheme;
     this._hass = hass;
     if (!this._built) this._build();
+    if (first) this._renderAll(); // labels and placeholder before the data arrives
+    if (themed) requestAnimationFrame(() => this._syncTone());
     if (first || this._connChanged(hass)) {
       this._conn = hass?.connection;
       if (this._connected) this._init();
@@ -601,10 +701,10 @@ class LightCompanionCard extends HTMLElement {
   set narrow(v) { this._narrow = !!v; this._updateGear(); }
   get narrow() { return this._narrow; }
 
-  getCardSize() { return 8; }
+  getCardSize() { return this._thread.length ? 11 : 6; }
 
   getGridOptions() {
-    return { columns: 12, rows: 8, min_columns: 6, min_rows: 6 };
+    return { columns: 12, rows: "auto", min_columns: 6 };
   }
 
   connectedCallback() {
@@ -613,6 +713,7 @@ class LightCompanionCard extends HTMLElement {
     this._mq = window.matchMedia ? window.matchMedia(DESKTOP_QUERY) : null;
     this._mq?.addEventListener?.("change", this._onMq);
     this._updateGear();
+    this._syncTone();
     if (this._hass) this._init();
   }
 
@@ -621,8 +722,18 @@ class LightCompanionCard extends HTMLElement {
     this._mq?.removeEventListener?.("change", this._onMq);
     this._teardown();
     this._voice?.stop?.(true);
+    this._closeFullscreen();
     this._endKeyboard();
     this._closeSettings();
+  }
+
+  /* Light or dark follows from the text color: the theme does not say it reliably. */
+  _syncTone() {
+    if (!this._connected) return;
+    const color = getComputedStyle(this).color;
+    const scale = color.startsWith("color(") ? 255 : 1; // color(srgb 0..1) after a color-mix()
+    const [r, g, b] = (color.match(/[\d.]+/g) || [0, 0, 0]).map((v) => Number(v) * scale);
+    this.dataset.tone = 0.299 * r + 0.587 * g + 0.114 * b > 140 ? "dark" : "light";
   }
 
   _connChanged(hass) { return hass?.connection !== this._conn; }
@@ -674,7 +785,7 @@ class LightCompanionCard extends HTMLElement {
       const lang = this._hass?.locale?.language || this._hass?.language;
       const res = await this._hass.callWS({ type: "lightcompanion/suggestions", language: lang || undefined });
       const list = Array.isArray(res?.suggestions) ? res.suggestions.filter((x) => x && typeof x.text === "string" && x.text) : [];
-      if (list.length) this._sugs = list;
+      this._sugs = list.length ? list : null;
     } catch (_e) { /* older backend: the static suggestions stay */ }
     if (this._connected) this._sugTimer = setTimeout(() => this._refreshSuggestions(), 5 * 60 * 1000);
   }
@@ -682,6 +793,21 @@ class LightCompanionCard extends HTMLElement {
   async _refreshSuggestions() {
     await this._loadSuggestions();
     if (!this._thread.length && !this._busy) this._renderMessages();
+  }
+
+  /* Delete one of the user's own favorites, then ask for the current list. */
+  async _forget(text, btn) {
+    btn.disabled = true;
+    const hadFocus = this.shadowRoot.activeElement === btn;
+    try {
+      await this._hass.callWS({ type: "lightcompanion/suggestions/forget", text });
+      this._sugError = false;
+    } catch (err) {
+      console.debug("lightcompanion: suggestion not removed", err);
+      this._sugError = true;
+    }
+    await this._refreshSuggestions();
+    if (hadFocus) this._elMsgs.querySelector(".sug")?.focus({ preventScroll: true });
   }
 
   /* The chat lives on the server for half an hour: bring it back after a reload. */
@@ -784,34 +910,48 @@ class LightCompanionCard extends HTMLElement {
     root.append(h("style", { text: STYLE }));
 
     this._elWhere = h("div", { class: "where" });
-    this._elAvgLbl = h("span", { class: "lbl" });
-    this._elHex = h("span", { class: "hex" });
+    this._elCount = h("span", { class: "count" });
     this._elSep = h("span", { class: "sep", "aria-hidden": "true", text: "·" });
     this._elState = h("span", { class: "state" });
     this._elDots = h("div", { class: "dots" });
-    const info = h("div", { class: "info" }, this._elWhere, h("div", { class: "sub" }, this._elAvgLbl, this._elHex, this._elSep, this._elState), this._elDots);
-    this._elNew = h("button", { class: "iconbtn sm newchat", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
-    this._elGear = h("button", { class: "iconbtn sm gear-btn", type: "button", hidden: true, onclick: () => this._openSettings() }, icon("gear"));
+    const info = h("div", { class: "info" }, this._elWhere, h("div", { class: "sub" }, this._elCount, this._elSep, this._elState), this._elDots);
+    this._elNew = h("button", { class: "iconbtn newchat", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
+    this._elGear = h("button", { class: "iconbtn gear-btn", type: "button", hidden: true, onclick: () => this._openSettings() }, icon("gear"));
     this._elMeter = h("div", { class: "meter", hidden: true });
-    this._elMeter2 = h("div", { class: "meter tip-up", hidden: true });
     const tools = h("div", { class: "tools" }, h("div", { class: "row" }, this._elNew, this._elGear), this._elMeter);
     this._elHalo = h("div", { class: "halo" });
     this._elOrb = h("div", { class: "orb", role: "img" });
     const orbwrap = h("div", { class: "orbwrap" }, this._elHalo, this._elOrb);
     this._elStatus = h("div", { class: "status", "aria-live": "polite" });
-    const side = h("div", { class: "side" }, orbwrap, info, tools, this._elStatus, this._elMeter2);
+    const side = h("div", { class: "side" }, orbwrap, info, tools, this._elStatus);
 
     this._elMsgs = h("div", { class: "msgs", role: "log", "aria-live": "polite" });
 
     this._elInput = h("input", { type: "text", enterkeyhint: "send", autocomplete: "off", autocapitalize: "sentences",
       onfocus: () => this._startKeyboard(), onblur: () => setTimeout(() => { if (this.shadowRoot.activeElement !== this._elInput) this._endKeyboard(); }, 200) });
     this._elMic = h("button", { class: "iconbtn tip-up", type: "button", onclick: () => this._toggleVoice() }, icon("mic"));
-    this._elSend = h("button", { class: "iconbtn primary tip-up", type: "submit" }, icon("send"));
-    this._elForm = h("form", { class: "composer", onsubmit: (e) => { e.preventDefault(); this._send(this._elInput.value); } }, this._elInput, this._elMic, this._elSend);
+    this._elSend = h("button", { class: "iconbtn primary tip-up", type: "submit",
+      onmousedown: (e) => e.preventDefault() }, icon("send")); // the field keeps the focus, the keyboard stays open
+    // mousedown would focus the inline field; the click that follows opens the full-screen chat
+    // and focuses the field there, inside the same user gesture, so the keyboard opens with it.
+    this._elForm = h("form", { class: "composer",
+      onmousedown: (e) => { if (this._opensFullscreen(e)) e.preventDefault(); },
+      onclick: (e) => { if (this._opensFullscreen(e)) this._openFullscreen(); },
+      onsubmit: (e) => { e.preventDefault(); this._send(this._elInput.value); } }, this._elInput, this._elMic, this._elSend);
 
-    this._elCard = h("ha-card", {}, side, h("div", { class: "chat" }, this._elMsgs, this._elForm));
+    this._elChat = h("div", { class: "chat" }, this._elMsgs, this._elForm);
+    this._elCard = h("ha-card", {}, side, this._elChat);
     this._elModal = h("div", {});
-    root.append(this._elCard, this._elModal);
+
+    this._elFsCount = h("div", { class: "sub" });
+    this._elFsNew = h("button", { class: "iconbtn", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
+    this._elFsClose = h("button", { class: "iconbtn", type: "button", onclick: () => this._closeFullscreen() }, icon("close"));
+    const header = h("header", {}, h("div", { class: "titles" }, h("h2", { text: "Light Companion" }), this._elFsCount), this._elFsNew, this._elFsClose);
+    this._fsNative = typeof window.HTMLDialogElement === "function" && typeof HTMLDialogElement.prototype.showModal === "function";
+    this._elFs = this._fsNative
+      ? h("dialog", { class: "fs", "aria-label": "Light Companion", onclose: () => this._closeFullscreen() }, header)
+      : h("div", { class: "fs plain", role: "dialog", "aria-modal": "true", "aria-label": "Light Companion", hidden: true, onkeydown: (e) => this._fsKey(e) }, header);
+    root.append(this._elCard, this._elModal, this._elFs);
   }
 
   _renderAll() {
@@ -827,8 +967,12 @@ class LightCompanionCard extends HTMLElement {
     this._elGear.dataset.tip = t("settings");
     this._elNew.setAttribute("aria-label", t("newChat"));
     this._elNew.dataset.tip = t("newChat");
-    this._elNew.hidden = !this._thread.length;
+    for (const [el, key] of [[this._elFsNew, "newChat"], [this._elFsClose, "closeChat"]]) {
+      el.setAttribute("aria-label", t(key));
+      el.dataset.tip = t(key);
+    }
 
+    this._syncTone();
     this._updateGear();
     this._renderMessages();
     this._renderStatus();
@@ -856,56 +1000,131 @@ class LightCompanionCard extends HTMLElement {
 
   /* ---- phone keyboard ---- */
 
-  /* On a touch device the open keyboard leaves little room: the card shrinks to the visible
-     area below the app header, the header row gets smaller and the chat stays readable. */
   _touch() { return !!window.matchMedia?.("(pointer: coarse)").matches; }
 
+  /* Inline use on a touch device (tablets, fullscreen: never): the open keyboard leaves little
+     room, so the card gets a lower maximum height and the composer is brought into view once
+     per keyboard opening. Only a resize of the visual viewport counts; scrolling is the user's. */
   _startKeyboard() {
     const vv = window.visualViewport;
-    if (!vv || !this._touch() || this._kbListen) return;
+    if (!vv || this._fs || !this._touch() || this._kbListen) return;
     this._kbListen = true;
-    this._kbNormal = this._elCard.getBoundingClientRect().height;
+    this._kbBase = vv.height;
+    this._kbSeen = false;
     vv.addEventListener("resize", this._onVv);
-    vv.addEventListener("scroll", this._onVv);
-    setTimeout(() => this._fitKeyboard(), 120);
-    setTimeout(() => this._fitKeyboard(), 450);
   }
 
   _endKeyboard() {
-    const vv = window.visualViewport;
-    if (this._kbListen && vv) {
-      vv.removeEventListener("resize", this._onVv);
-      vv.removeEventListener("scroll", this._onVv);
-    }
+    clearTimeout(this._kbTimer);
+    if (this._kbListen) window.visualViewport?.removeEventListener("resize", this._onVv);
     this._kbListen = false;
-    if (!this._kb) return;
-    this._kb = false;
-    this._elCard.classList.remove("kb");
-    this._elCard.style.height = "";
+    this._setKb(null);
+  }
+
+  /* Limit the inline card to `max` px, or lift the limit (null). Keeps the log at its end. */
+  _setKb(max) {
+    if (max === null && !this._kb) return;
+    const end = atEnd(this._elMsgs);
+    this._kb = max !== null;
+    this._elCard.classList.toggle("kb", this._kb);
+    this._elCard.style.maxHeight = this._kb ? `${max}px` : "";
+    if (end) this._elMsgs.scrollTop = this._elMsgs.scrollHeight;
   }
 
   _fitKeyboard() {
     const vv = window.visualViewport;
     if (!vv || !this._kbListen) return;
+    this._kbBase = Math.max(this._kbBase, vv.height);
+    clearTimeout(this._kbTimer);
+    if (this._kbBase - vv.height < KEYBOARD_MIN) { this._kbSeen = false; this._setKb(null); return; }
     const root = getComputedStyle(document.documentElement);
     const header = (parseFloat(root.getPropertyValue("--header-height")) || 56) + 8;
-    const avail = Math.round(vv.height - header);
-    const shrink = avail > 0 && avail < (this._kbNormal || Infinity) - 4;
-    if (!shrink) {
-      if (this._kb) { this._kb = false; this._elCard.classList.remove("kb"); this._elCard.style.height = ""; }
-      return;
-    }
-    this._kb = true;
-    this._elCard.classList.add("kb");
-    this._elCard.style.height = `${Math.max(240, avail)}px`;
-    // Bring the whole card into the visible area, its bottom just above the keyboard.
-    requestAnimationFrame(() => {
-      try { this._elCard.scrollIntoView({ block: "end" }); } catch (_e) { /* noop */ }
-      const r = this._elCard.getBoundingClientRect();
-      const bottom = vv.offsetTop + vv.height;
-      if (r.bottom > bottom + 1) window.scrollBy(0, r.bottom - bottom + 4);
-      this._elMsgs.scrollTop = this._elMsgs.scrollHeight;
-    });
+    const limit = parseFloat(getComputedStyle(this._elCard).maxHeight);
+    const avail = Math.max(240, Math.round(vv.height - header));
+    if (this._kb || !(limit <= avail)) this._setKb(avail);
+    if (this._kbSeen) return;
+    // Some keyboards slide in over several resize events: wait for the last one.
+    this._kbTimer = setTimeout(() => {
+      this._kbSeen = true;
+      this._elForm.scrollIntoView({ block: "nearest" });
+    }, 120);
+  }
+
+  /* ---- full-screen chat ---- */
+
+  _wantsFullscreen() {
+    const mode = this._config.fullscreen || "auto";
+    return mode === "always" || (mode === "auto" && !!window.matchMedia?.(PHONE_QUERY).matches);
+  }
+
+  /* A tap on the composer, except on its buttons (voice and send work inline). */
+  _opensFullscreen(e) {
+    return !this._fs && !this._elInput.disabled && !e.target.closest("button") && this._wantsFullscreen();
+  }
+
+  /* The one real chat (list and composer) moves into the dialog and back, so the text being
+     typed, the conversation and a running voice input all survive. */
+  _moveChat(target) {
+    const end = atEnd(this._elMsgs);
+    const top = this._elMsgs.scrollTop;
+    target.append(this._elChat);
+    this._elMsgs.scrollTop = end ? this._elMsgs.scrollHeight : top;
+  }
+
+  _openFullscreen() {
+    if (this._fs) return;
+    this._endKeyboard();
+    this._syncTone();
+    // The inline card keeps its size behind the dialog: the page must not jump.
+    this._elCard.style.height = `${this._elCard.getBoundingClientRect().height}px`;
+    this._fs = true;
+    this._fsBase = window.visualViewport?.height || window.innerHeight;
+    this._elFs.hidden = false;
+    if (this._fsNative) this._elFs.showModal();
+    this._moveChat(this._elFs);
+    this._fitFullscreen();
+    window.visualViewport?.addEventListener("resize", this._onFsVv);
+    this._elInput.focus({ preventScroll: true });
+  }
+
+  _closeFullscreen() {
+    if (!this._fs) return;
+    this._fs = false;
+    clearTimeout(this._fsTimer);
+    window.visualViewport?.removeEventListener("resize", this._onFsVv);
+    this._elCard.style.height = "";
+    this._moveChat(this._elCard);
+    this._elFs.classList.remove("kb");
+    if (this._fsNative) { if (this._elFs.open) this._elFs.close(); }
+    else this._elFs.hidden = true;
+  }
+
+  _fitFullscreen() {
+    this._placeFullscreen();
+    // iOS settles the offset a moment after the last resize event.
+    clearTimeout(this._fsTimer);
+    this._fsTimer = setTimeout(() => this._placeFullscreen(), 300);
+  }
+
+  _placeFullscreen() {
+    const vv = window.visualViewport;
+    if (!vv || !this._fs) return;
+    const end = atEnd(this._elMsgs);
+    this._fsBase = Math.max(this._fsBase, vv.height);
+    this._elFs.style.setProperty("--vv-top", `${Math.max(0, vv.offsetTop)}px`);
+    this._elFs.style.setProperty("--vv-height", `${vv.height}px`);
+    this._elFs.classList.toggle("kb", this._fsBase - vv.height >= KEYBOARD_MIN);
+    if (end) this._elMsgs.scrollTop = this._elMsgs.scrollHeight;
+  }
+
+  /* Fallback without <dialog>: Escape and the focus trap by hand. */
+  _fsKey(e) {
+    if (e.key === "Escape") { e.stopPropagation(); this._closeFullscreen(); return; }
+    if (e.key !== "Tab") return;
+    const f = [...this._elFs.querySelectorAll("button, input")].filter((n) => !n.disabled && n.offsetParent !== null);
+    const act = this.shadowRoot.activeElement;
+    if (e.shiftKey && act === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && act === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
   }
 
   /* ---- colors ---- */
@@ -916,12 +1135,14 @@ class LightCompanionCard extends HTMLElement {
     const lights = this._selLights();
     const focus = this._focusAreas();
     const data = lights.map((l) => ({ info: l, ...lightColor(this._hass?.states?.[l.entity_id]) }));
-    const sig = makeLang(this._hass) + focus.join(",") + "|" + data.map((d) => `${d.on}${d.rgb}${d.weight.toFixed(2)}`).join(";");
+    const states = this._hass?.states || {};
+    const excluded = new Set(this._areas.flatMap((a) => a.lights || []).filter((l) => l.excluded).map((l) => l.entity_id));
+    const on = countLightsOn(lights, states, excluded);
+    const sig = makeLang(this._hass) + focus.join(",") + "|" + on + "|" + data.map((d) => `${d.on}${d.rgb}${d.weight.toFixed(2)}`).join(";");
     if (sig === this._lastSig) return;
     this._lastSig = sig;
     const where = !this._areas.length ? "" : focus.length ? focus.map((a) => this._areaName(a)).join(", ") : t("wholeHome");
     this._elWhere.textContent = where;
-    this._elWhere.title = where;
     const avg = averageColor(data);
     const col = css(avg.rgb);
     this._elOrb.style.backgroundColor = col;
@@ -931,11 +1152,15 @@ class LightCompanionCard extends HTMLElement {
     this._elOrb.classList.toggle("off", !avg.anyOn);
     this._elHalo.style.backgroundColor = col;
     this._elHalo.style.opacity = avg.anyOn ? String(0.22 + avg.level * 0.28) : "0";
-    this._elOrb.setAttribute("aria-label", `${t("avg")} ${avg.anyOn ? hex(avg.rgb) : t("off")}`);
-    this._elAvgLbl.textContent = avg.anyOn ? t("avg") : "";
-    this._elHex.textContent = avg.anyOn ? hex(avg.rgb).toUpperCase() : t("lightsOff");
-    this._elDots.hidden = data.length > MAX_DOTS || !data.length;
-    this._elDots.replaceChildren(...data.slice(0, MAX_DOTS).map((d) => h("span", {
+    const count = !this._areas.length ? "" : on === 0 ? t("allOff") : on === 1 ? t("lightsOnOne") : t("lightsOnMany").replace("{n}", String(on));
+    this._elCount.textContent = count;
+    this._elFsCount.textContent = [where, count].filter(Boolean).join(" · ");
+    this._elOrb.setAttribute("aria-label", [where, count].filter(Boolean).join(": "));
+    // One dot per lamp, in step with the count: a group only shows when it is all there is.
+    const lamps = data.filter((d) => !d.info.is_group);
+    const dots = lamps.length ? lamps : data;
+    this._elDots.hidden = dots.length > MAX_DOTS || !dots.length;
+    this._elDots.replaceChildren(...dots.slice(0, MAX_DOTS).map((d) => h("span", {
       class: "dot tip-up tip-c" + (d.on ? "" : " off"),
       style: d.on ? `background-color:${css(d.rgb)};box-shadow:0 0 8px ${css(d.rgb)}` : null,
       "data-tip": d.info.name || d.info.entity_id,
@@ -980,18 +1205,16 @@ class LightCompanionCard extends HTMLElement {
     }
     this._elStatus.replaceChildren(...items);
     // Idle is a quiet line under the room name, not a pill.
-    this._elState.textContent = active ? "" : t("idle");
-    this._elSep.hidden = active;
-    // The AI budget is a detail: a tiny counter at the edge of the card.
-    for (const m of [this._elMeter, this._elMeter2]) {
-      const has = ai && typeof ai.used === "number" && ai.limit > 0;
-      m.hidden = !has;
-      if (!has) continue;
-      const share = ai.used / ai.limit;
-      m.textContent = `${t("aiShort")} ${ai.used}/${ai.limit}`;
-      m.className = `meter${m === this._elMeter2 ? " tip-up" : ""}${share >= 1 ? " bad" : share >= 0.8 ? " warn" : ""}`;
-      m.dataset.tip = t("aiBudgetTip");
-      m.setAttribute("aria-label", `${t("aiBudgetTip")}: ${ai.used}/${ai.limit}`);
+    this._elState.textContent = active || !this._areas.length ? "" : t("idle");
+    this._elSep.hidden = active || !this._areas.length;
+    // The AI budget is a detail: it only shows up when it is nearly used.
+    const share = ai && typeof ai.used === "number" && ai.limit > 0 ? ai.used / ai.limit : 0;
+    this._elMeter.hidden = share < METER_FROM;
+    if (share >= METER_FROM) {
+      this._elMeter.textContent = `${t("aiShort")} ${ai.used}/${ai.limit}`;
+      this._elMeter.className = `meter ${share >= 1 ? "bad" : "warn"}`;
+      this._elMeter.dataset.tip = t("aiBudgetTip");
+      this._elMeter.setAttribute("aria-label", `${t("aiBudgetTip")}: ${ai.used}/${ai.limit}`);
     }
     // The rooms the orb shows can follow from what runs: keep label and colors in step.
     this._updateColors();
@@ -1008,7 +1231,7 @@ class LightCompanionCard extends HTMLElement {
 
   _push(role, text, isErr = false, tag = "") {
     this._thread.push({ role, text, err: isErr, tag });
-    this._renderMessages();
+    this._renderMessages(role === "user");
   }
 
   async _newChat() {
@@ -1029,8 +1252,11 @@ class LightCompanionCard extends HTMLElement {
     return t(k) !== k ? t(k) : t("err.generic");
   }
 
-  _renderMessages() {
+  /* The log follows new messages while it is at its end, or when the user just sent one. */
+  _renderMessages(toEnd = false) {
     if (!this._built) return;
+    const end = toEnd || atEnd(this._elMsgs);
+    const top = this._elMsgs.scrollTop;
     const t = makeT(this._hass);
     const nodes = [];
     if (this._loadError) {
@@ -1046,11 +1272,15 @@ class LightCompanionCard extends HTMLElement {
       nodes.push(h("div", { class: "empty" },
         h("div", { class: "title", text: t("emptyHint") }),
         this._areas.length > 1 ? h("div", { class: "help", text: t("roomsHint") }) : null,
-        h("div", { class: "sugs" }, sugs.map((sg) => {
+        h("div", { class: "sugs" }, sugs.slice(0, MAX_SUGGESTIONS).map((sg) => {
           const fav = sg.kind === "favorite";
-          return h("button", { class: "sug" + (fav ? " fav tip-up tip-c" : ""), type: "button", "data-tip": fav ? t("favTip") : null,
-            onclick: () => this._send(sg.text) }, fav ? icon("history") : null, sg.text);
-        }))));
+          return h("div", { class: "chip" + (fav ? " fav" : "") },
+            h("button", { class: "sug" + (fav ? " tip-up tip-l" : ""), type: "button", "data-tip": fav ? t("favTip") : null,
+              onclick: () => this._send(sg.text) }, fav ? icon("history") : null, h("span", { text: sg.text })),
+            fav ? h("button", { class: "forget tip-up", type: "button", "aria-label": `${t("forget")}: ${sg.text}`, "data-tip": t("forget"),
+              onclick: (e) => this._forget(sg.text, e.currentTarget) }, icon("close")) : null);
+        })),
+        this._sugError ? h("div", { class: "notice", role: "status", text: t("forgetFail") }) : null));
     }
     for (const m of thread) {
       nodes.push(h("div", { class: `bubble ${m.role === "user" ? "user" : "bot"}${m.err ? " err" : ""}` },
@@ -1061,11 +1291,11 @@ class LightCompanionCard extends HTMLElement {
     } else if (this._quick.length && thread.length) {
       // Tap answers to the question the AI just asked.
       nodes.push(h("div", { class: "quick" }, this._quick.map((q) =>
-        h("button", { class: "sug", type: "button", onclick: () => this._send(q) }, q))));
+        h("div", { class: "chip" }, h("button", { class: "sug", type: "button", onclick: () => this._send(q) }, h("span", { text: q }))))));
     }
-    if (this._elNew) this._elNew.hidden = !thread.length;
+    this._elNew.hidden = this._elFsNew.hidden = !thread.length;
     this._elMsgs.replaceChildren(...nodes);
-    this._elMsgs.scrollTop = this._elMsgs.scrollHeight;
+    this._elMsgs.scrollTop = end ? this._elMsgs.scrollHeight : top;
     this._updateComposer();
   }
 
@@ -1075,6 +1305,7 @@ class LightCompanionCard extends HTMLElement {
     const hint = this._hint();
     this._elInput.value = "";
     this._quick = [];
+    this._sugError = false;
     this._push("user", text);
     this._busy = true;
     this._renderMessages();
@@ -1191,7 +1422,8 @@ class LightCompanionCard extends HTMLElement {
     const secure = window.isSecureContext;
     if (!secure && !this._touch()) { this._push("bot", t("voiceHttps"), true); return; }
     if (this._touch()) {
-      this._elInput.focus();
+      if (this._wantsFullscreen()) this._openFullscreen();
+      this._elInput.focus({ preventScroll: true });
       if (!this._voiceHinted) {
         this._voiceHinted = true;
         this._push("bot", secure ? t("noSpeech") : t("voiceKeyboard"));
@@ -1607,9 +1839,9 @@ class LightCompanionCardEditor extends HTMLElement {
     this._render();
   }
 
-  _changed(area) {
+  _changed(key, value) {
     const config = { ...this._config };
-    if (area) config.area = area; else delete config.area;
+    if (value) config[key] = value; else delete config[key];
     this._config = config;
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
   }
@@ -1618,20 +1850,33 @@ class LightCompanionCardEditor extends HTMLElement {
     const t = makeT(this._hass);
     const root = this.shadowRoot;
     const style = h("style", { text: `
-      :host { display: block; }
-      label { display: block; font-size: 13px; color: var(--secondary-text-color); margin-bottom: 4px; }
-      select, input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
-      select:focus-visible, input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }` });
+      :host { display: block; --lc-text: var(--primary-text-color, #212121); }
+      .f + .f { margin-top: 16px; }
+      label { display: block; font-size: 14px; margin-bottom: 4px; }
+      select, input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--lc-text) 30%, transparent); background: color-mix(in srgb, var(--lc-text) 8%, transparent); color: var(--lc-text); font: inherit; }
+      option { background: var(--card-background-color); color: var(--lc-text); }
+      select:focus-visible, input:focus-visible { outline: 2px solid var(--lc-text); outline-offset: 2px; }` });
     let control;
     if (this._areas && this._areas.length) {
-      control = h("select", { onchange: (e) => this._changed(e.target.value) },
+      control = h("select", { onchange: (e) => this._changed("area", e.target.value) },
         h("option", { value: "", text: t("eAuto") }),
         ...this._areas.map((a) => h("option", { value: a.area_id, text: a.name || a.area_id, selected: a.area_id === this._config.area })));
       control.value = this._config.area || "";
     } else {
-      control = h("input", { type: "text", value: this._config.area || "", placeholder: "area_id", onchange: (e) => this._changed(e.target.value.trim()) });
+      control = h("input", { type: "text", value: this._config.area || "", placeholder: "area_id", onchange: (e) => this._changed("area", e.target.value.trim()) });
     }
-    root.replaceChildren(style, h("div", {}, h("label", { text: t("eArea") }), control));
+    // The first option is the default and stays out of the config.
+    const choice = (key, options) => {
+      const el = h("select", { onchange: (e) => this._changed(key, e.target.value === options[0][0] ? "" : e.target.value) },
+        ...options.map(([value, label]) => h("option", { value, text: t(label) })));
+      el.value = this._config[key] || options[0][0];
+      return el;
+    };
+    const field = (id, label, el) => { el.id = id; return h("div", { class: "f" }, h("label", { for: id, text: t(label) }), el); };
+    root.replaceChildren(style,
+      field("area", "eArea", control),
+      field("appearance", "eAppearance", choice("appearance", [["theme", "eTheme"], ["glass", "eGlass"]])),
+      field("fullscreen", "eFullscreen", choice("fullscreen", [["auto", "eFsAuto"], ["always", "eFsAlways"], ["never", "eFsNever"]])));
   }
 }
 
