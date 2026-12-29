@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import area_registry as ar
@@ -22,6 +23,7 @@ class _Result:
     applied: bool = True
     plan: dict | None = None
     error: str | None = None
+    label: str = ""
 
 
 def _conn(admin: bool = True) -> MagicMock:
@@ -121,6 +123,49 @@ async def test_chat_blocked(hass: HomeAssistant, entry, mock_runtime) -> None:
     assert conn.send_error.call_args.args[1] == "blocked"
 
 
+async def test_chat_stores_only_repeatable_commands(
+    hass: HomeAssistant, entry, mock_runtime
+) -> None:
+    await _loaded(hass, entry, mock_runtime)
+    turns = [
+        ("Sehe das nicht?", _Result(label="Heller")),
+        ("Kino bitte", _Result(applied=False)),
+        ("mach es im Wohnzimmer gemütlich", _Result(label="Wohnzimmer gemütlich")),
+    ]
+    for msg_id, (text, result) in enumerate(turns, 1):
+        mock_runtime.planner.async_converse = AsyncMock(return_value=result)
+        ws.ws_chat(hass, _conn(), {"id": msg_id, "text": text})
+        await hass.async_block_till_done()
+    book = await ws._favorites(hass)
+    assert [i["label"] for i in book.as_data()["users"]["u1"]] == ["Wohnzimmer gemütlich"]
+
+
+async def test_suggestions_forget(hass: HomeAssistant) -> None:
+    book = await ws._favorites(hass)
+    book.record("u1", "Kino an", 20)
+    store = hass.data["lightcompanion"]["favorites_store"]
+    with patch.object(store, "async_delay_save") as save:
+        conn = _conn(admin=False)
+        ws.ws_suggestions_forget(hass, conn, {"id": 1, "text": " kino   AN "})
+        await hass.async_block_till_done()
+        conn.send_result.assert_called_once_with(1, {"removed": True})
+        save.assert_called_once_with(book.as_data, ws.FAVORITES_SAVE_DELAY)
+
+        conn = _conn()
+        ws.ws_suggestions_forget(hass, conn, {"id": 2, "text": "Kino an"})
+        await hass.async_block_till_done()
+        conn.send_result.assert_called_once_with(2, {"removed": False})
+        save.assert_called_once()
+    assert book.as_data()["users"]["u1"] == []
+
+
+@pytest.mark.parametrize("text", ["", "x" * 201, 5])
+def test_suggestions_forget_schema(text) -> None:
+    schema = ws.ws_suggestions_forget._ws_schema
+    with pytest.raises(vol.Invalid):
+        schema({"id": 1, "type": "lightcompanion/suggestions/forget", "text": text})
+
+
 async def test_history_and_reset_use_the_conversation_of_the_user(
     hass: HomeAssistant, entry, mock_runtime
 ) -> None:
@@ -217,4 +262,4 @@ async def test_register_once(hass: HomeAssistant) -> None:
     with patch(f"{PKG}.websocket_api.websocket_api.async_register_command") as reg:
         ws.async_register_websocket_api(hass)
         ws.async_register_websocket_api(hass)
-    assert reg.call_count == 9
+    assert reg.call_count == 10

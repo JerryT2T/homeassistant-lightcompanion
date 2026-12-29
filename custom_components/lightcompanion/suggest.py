@@ -6,6 +6,7 @@ Assistant). ``async_situation`` reads states lazily and never controls anything.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ MAX_LABEL = 40
 MAX_LABEL_WORDS = 6
 MAX_FAVORITES_PER_USER = 30
 MAX_USERS = 20
+MIN_FAVORITE_USES = 2  # asked once is not a favorite yet
 RECENT_S = 7 * 24 * 3600
 
 DARK_WEATHER = frozenset(
@@ -191,6 +193,65 @@ def build_suggestions(
     return out
 
 
+_QUESTION_WORDS = frozenset(
+    {
+        "was",
+        "wer",
+        "wie",
+        "wo",
+        "warum",
+        "wieso",
+        "weshalb",
+        "wann",
+        "welche",
+        "welcher",
+        "welches",
+        "welchen",
+        "welchem",
+        "what",
+        "why",
+        "how",
+        "where",
+        "when",
+        "which",
+        "who",
+    }
+)
+_COMPLAINT = re.compile(
+    r"""\b(?:
+        nein
+      | nicht\ das
+      | seh(?:e)?\ (?:(?:ich|das|es|davon|da|immer|noch)\ )*nichts?
+      | (?:geht|funktioniert|klappt|passiert)\ (?:(?:das|es|so|immer|noch|gar|leider)\ )*nichts?
+      | stimmt\ (?:(?:so|immer|noch|gar|aber)\ )*nicht
+      | (?:das|es)\ (?:ist|war)\ (?:(?:so|doch|aber|leider)\ )*falsch
+      | (?:doesn'?t|does\ not|didn'?t|did\ not|isn'?t|is\ not|not)\ work(?:ing)?
+      | (?:that'?s|that\ is|this\ is|it'?s|it\ is)\ (?:not\ right|wrong)
+      | (?:can'?t|cannot|don'?t)\ see
+      | nothing\ happen(?:s|ed)
+    )\b
+    | ^no(?:$|[,.!])""",
+    re.VERBOSE,
+)
+
+
+def is_storable_command(text: str) -> bool:
+    """Whether an input may become a suggestion: never a question or a complaint."""
+    clean = " ".join(str(text or "").split()).casefold().replace("\u2019", "'")
+    first = re.search(r"[^\W\d_]+", clean)
+    if not clean or "?" in clean or (first and first.group() in _QUESTION_WORDS):
+        return False
+    return not _COMPLAINT.search(clean)
+
+
+def favorite_label(text: str, ai_label: str | None) -> str:
+    """What to store for one chat input, "" for nothing: the AI's summary first."""
+    if not is_storable_command(text):
+        return ""
+    label = " ".join(str(ai_label or "").split()).strip(" .!\"'")[:MAX_LABEL].rstrip()
+    return label if is_storable_command(label) else short_label(text, None)
+
+
 def short_label(text: str, ai_label: str | None) -> str:
     """The tap text to remember: the user's own words when short, else the AI's summary."""
     own = " ".join(str(text or "").split())
@@ -210,7 +271,11 @@ class FavoriteBook:
         self._users: dict[str, list[dict[str, Any]]] = {}
         for user, items in dict((data or {}).get("users") or {}).items():
             clean = [
-                i for i in (items or []) if isinstance(i, dict) and isinstance(i.get("label"), str)
+                i
+                for i in (items or [])
+                if isinstance(i, dict)
+                and isinstance(i.get("label"), str)
+                and is_storable_command(i["label"])
             ]
             for item in clean:
                 hours = item.get("hours")
@@ -223,7 +288,7 @@ class FavoriteBook:
 
     def record(self, user: str | None, label: str, hour: int) -> bool:
         label = " ".join(str(label or "").split())[:MAX_LABEL]
-        if not user or not label:
+        if not user or not is_storable_command(label):
             return False
         items = self._users.setdefault(str(user), [])
         key = label.casefold()
@@ -244,9 +309,22 @@ class FavoriteBook:
             self._users.pop(oldest, None)
         return True
 
-    def top(self, user: str | None, hour: int, limit: int = MAX_FAVORITES_SHOWN) -> list[str]:
-        """The user's labels that fit this hour best; the most recent one is always a candidate."""
+    def forget(self, user: str | None, label: str) -> bool:
+        """Drop the user's entry with this label (any case, any spacing)."""
         items = self._users.get(str(user)) if user else None
+        if not items:
+            return False
+        key = " ".join(str(label or "").split()).casefold()
+        kept = [i for i in items if " ".join(i["label"].split()).casefold() != key]
+        if len(kept) == len(items):
+            return False
+        items[:] = kept
+        return True
+
+    def top(self, user: str | None, hour: int, limit: int = MAX_FAVORITES_SHOWN) -> list[str]:
+        """The repeated labels that fit this hour best; the latest of them is always a candidate."""
+        stored = self._users.get(str(user), []) if user else []
+        items = [i for i in stored if int(i.get("count", 0)) >= MIN_FAVORITE_USES]
         if not items:
             return []
         now = self._now()
