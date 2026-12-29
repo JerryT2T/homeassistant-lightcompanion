@@ -2,6 +2,29 @@
 
 All notable changes to Light Companion are documented in this file.
 
+## [1.5.0] — 2026-12-29
+
+### Added
+- Card option `appearance`: `glass` draws a translucent card with a thin line and an amber accent; `theme` (default) follows the Home Assistant theme
+- Full-screen chat on phones: a tap on the input opens the chat over the whole screen, with the input fixed above the keyboard and a close button. Card option `fullscreen` (`auto`, `always`, `never`)
+- The header shows how many lights are on, in the room in focus or in the whole home
+- A learned suggestion can be removed with the ✕ on its chip (WebSocket command `lightcompanion/suggestions/forget`)
+- `tests/harness/card-harness.html` runs the card without Home Assistant, for layout and interaction checks
+
+### Changed
+- Without a conversation the card is compact (header, hint, up to three wrapped suggestions, input) and grows with the chat, instead of always taking the full height
+- The card's colors come from its own tokens, which a theme can override through `--lightcompanion-*` variables. They no longer depend on the theme's primary, secondary background and divider colors
+- A learned suggestion is offered once it was used twice, and is stored under the short label the AI gave it
+- Buttons and the input are 44 px high with 22 px icons; the input text is 16 px, so phones do not zoom in
+- The AI call counter is shown from 80 % of the hourly limit on
+
+### Fixed
+- Microphone, send and settings icons were black on dark themes
+- With the keyboard open the card snapped back and jumped to the newest message whenever the page was scrolled
+- The message list kept the page from scrolling when it reached its end
+- Questions and complaints ("Sehe das nicht?") were remembered as one-tap suggestions; stored ones are dropped on the next start
+- On themes with a grey primary color the input had no visible focus and too little contrast, and user and assistant bubbles looked the same
+
 ## [1.4.1] — 2026-12-13
 
 ### Added
