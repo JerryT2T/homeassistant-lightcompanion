@@ -392,6 +392,7 @@ const STYLE = `
   --lc-control-line: var(--lightcompanion-control-line, color-mix(in srgb, var(--lc-text) 30%, transparent));
   --lc-field: var(--lightcompanion-field, color-mix(in srgb, var(--lc-text) 8%, transparent));
   --lc-hover: var(--lightcompanion-hover, color-mix(in srgb, var(--lc-text) 14%, transparent));
+  --lc-press: var(--lightcompanion-press, color-mix(in srgb, var(--lc-text) 22%, transparent));
   --lc-focus: var(--lightcompanion-focus, color-mix(in srgb, var(--lc-text) 85%, transparent));
   --lc-off: var(--lightcompanion-off, color-mix(in srgb, var(--lc-text) 50%, transparent));
   --lc-accent: var(--lightcompanion-accent, var(--accent-color, #ffc107));
@@ -422,6 +423,31 @@ const STYLE = `
 :host([data-appearance="glass"]) ha-card { background: var(--lc-surface); border: 1px solid var(--lc-line); border-radius: var(--lc-radius); box-shadow: var(--lc-shadow); }
 :host([data-tone="dark"]) { color-scheme: dark; }
 :host([data-tone="light"]) { color-scheme: light; }
+/* Engines without color-mix (older WebViews on wall tablets): fixed neutral tints, so inputs,
+   chips and buttons keep their lines. The neutral grey holds on light and dark themes. */
+@supports not (color: color-mix(in srgb, red 50%, blue)) {
+  :host, :host([data-appearance="glass"]) {
+    --lc-muted: var(--lightcompanion-muted, var(--secondary-text-color, #727272));
+    --lc-line: var(--lightcompanion-line, rgba(127, 127, 127, .3));
+    --lc-control-line: var(--lightcompanion-control-line, rgba(127, 127, 127, .55));
+    --lc-field: var(--lightcompanion-field, rgba(127, 127, 127, .14));
+    --lc-hover: var(--lightcompanion-hover, rgba(127, 127, 127, .24));
+    --lc-press: var(--lightcompanion-press, rgba(127, 127, 127, .34));
+    --lc-focus: var(--lightcompanion-focus, var(--lc-text));
+    --lc-off: var(--lightcompanion-off, rgba(127, 127, 127, .8));
+    --lc-accent-fill: var(--lightcompanion-accent-fill, rgba(255, 193, 7, .16));
+    --lc-accent-line: var(--lightcompanion-accent-line, rgba(255, 193, 7, .45));
+    --lc-accent-ink: var(--lightcompanion-accent-ink, var(--lc-text));
+    --lc-error-fill: var(--lightcompanion-error-fill, rgba(229, 57, 53, .14));
+    --lc-error-line: var(--lightcompanion-error-line, rgba(229, 57, 53, .45));
+    --lc-error-ink: var(--lightcompanion-error-ink, var(--lc-text));
+  }
+  :host([data-appearance="glass"]) { --lc-surface: var(--lightcompanion-surface, rgba(127, 127, 127, .1)); }
+}
+@supports not (height: 100dvh) {
+  :host { --lc-max: var(--lightcompanion-max-height, clamp(420px, calc(100vh - 150px), 580px)); }
+  .fs { height: var(--vv-height, 100vh) !important; }
+}
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--lc-off) transparent; }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -487,7 +513,8 @@ ha-card { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; 
 .pill.live::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--lc-accent); animation: breathe 2s ease-in-out infinite; }
 .stopbtn { flex: none; min-height: 44px; padding: 0 14px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-error-line); color: var(--lc-error-ink); background: var(--lc-error-fill); font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
 .stopbtn svg { width: 18px; height: 18px; }
-.stopbtn:hover { background: color-mix(in srgb, var(--lc-error) 24%, transparent); }
+@media (hover: hover) { .stopbtn:hover { background: color-mix(in srgb, var(--lc-error) 24%, transparent); } }
+.stopbtn:active { background: color-mix(in srgb, var(--lc-error) 34%, transparent); }
 
 .msgs { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: auto; padding: 12px 12px 4px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--lc-line); }
 .msgs:empty { display: none; }
@@ -507,7 +534,8 @@ ha-card { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; 
 .quick { align-self: flex-start; }
 .chip { display: inline-flex; max-width: 100%; border: 1px solid var(--lc-control-line); background: var(--lc-field); border-radius: var(--lc-control-radius); }
 .chip button { border: 0; background: none; border-radius: calc(var(--lc-control-radius) - 1px); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
-.chip button:hover { background: var(--lc-hover); }
+@media (hover: hover) { .chip button:hover { background: var(--lc-hover); } }
+.chip button:active:not(:disabled) { background: var(--lc-press); }
 .chip .sug { min-width: 44px; padding: 4px 14px; gap: 8px; font-size: 14px; line-height: 1.25; text-align: left; overflow-wrap: anywhere; }
 .chip .sug svg { width: 16px; height: 16px; opacity: .75; }
 .chip.fav .sug { padding-right: 6px; }
@@ -517,14 +545,22 @@ ha-card { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; 
 .quick .chip { border-color: var(--lc-accent-line); background: var(--lc-accent-fill); }
 
 .composer { flex: none; display: flex; gap: 8px; padding: 8px 12px 12px; align-items: center; }
-.composer input { flex: 1; min-width: 0; min-height: 44px; padding: 0 14px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; }
-.composer input::placeholder { color: var(--lc-muted); opacity: 1; }
+.composer input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; text-overflow: ellipsis; }
+.composer input::placeholder { color: var(--lc-muted); opacity: 1; text-overflow: ellipsis; }
+/* narrow cards (360 px phones): the whole placeholder still fits */
+@container (max-width: 345px) {
+  .composer { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .composer input { padding: 0 10px; }
+  .composer input::placeholder { font-size: 15px; }
+}
 .composer input:focus { outline: 2px solid var(--lc-focus); outline-offset: 1px; }
 .iconbtn { width: 44px; height: 44px; flex: none; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-line); background: var(--lc-field); display: grid; place-items: center; padding: 0; transition: background .2s, color .2s; }
-.iconbtn:hover { background: var(--lc-hover); }
+@media (hover: hover) { .iconbtn:hover { background: var(--lc-hover); } }
+.iconbtn:active:not(:disabled) { background: var(--lc-press); }
 .iconbtn svg { width: 22px; height: 22px; }
 .iconbtn.primary { background: var(--lc-accent-fill); border-color: var(--lc-accent-line); color: var(--lc-accent-ink); }
-.iconbtn.primary:hover { background: color-mix(in srgb, var(--lc-accent) 28%, transparent); }
+@media (hover: hover) { .iconbtn.primary:hover { background: color-mix(in srgb, var(--lc-accent) 28%, transparent); } }
+.iconbtn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--lc-accent) 38%, transparent); }
 .iconbtn:disabled { opacity: .5; cursor: default; }
 .iconbtn.rec { background: var(--lc-error-fill); border-color: var(--lc-error-line); color: var(--lc-error-ink); animation: breathe 1.2s ease-in-out infinite; }
 .notice { padding: 10px 12px; border-radius: 10px; background: var(--lc-field); border: 1px solid var(--lc-line); font-size: 14px; line-height: 1.4; }
@@ -557,7 +593,7 @@ ha-card.kb .dots, ha-card.kb .meter { display: none; }
 /* full-screen chat: a modal <dialog> (top layer); .plain is the fallback without <dialog>.
    --vv-top / --vv-height follow the visual viewport, so the composer sits on the keyboard. */
 .fs { position: fixed; inset: var(--vv-top, 0px) auto auto 0; z-index: 1000; width: 100%; max-width: none; height: var(--vv-height, 100dvh); max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden;
-  background: linear-gradient(var(--lc-sheet), var(--lc-sheet)), var(--primary-background-color, #fff); color: var(--lc-text); }
+  background: linear-gradient(var(--lc-sheet), var(--lc-sheet)), linear-gradient(var(--primary-background-color, #fff), var(--primary-background-color, #fff)), Canvas; color: var(--lc-text); }
 .fs[open], .fs.plain { display: flex; flex-direction: column; }
 .fs::backdrop { background: var(--lc-sheet, #000); }
 .fs > header { flex: none; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--lc-line);
@@ -584,7 +620,7 @@ ha-card.kb .dots, ha-card.kb .meter { display: none; }
 .dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--lc-line); }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > label, .field > .lbl { font-size: 14px; color: var(--lc-muted); }
-.field input[type=text], .field input[type=password], .field select, .dialog textarea { width: 100%; padding: 0 10px; border-radius: 10px; border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; }
+.field input[type=text], .field input[type=password], .field select, .dialog textarea { width: 100%; padding: 0 10px; border-radius: 10px; border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; }
 .field input[type=text], .field input[type=password], .field select { min-height: 44px; }
 .field option { background: var(--lc-sheet); color: var(--lc-text); }
 .field .help { font-size: 12px; color: var(--lc-muted); }
@@ -600,7 +636,8 @@ ha-card.kb .dots, ha-card.kb .meter { display: none; }
 .dialog textarea { min-height: 64px; padding: 8px 10px; font-size: 14px; resize: vertical; }
 .list textarea { margin: 0 0 8px; }
 .btn { min-height: 44px; padding: 0 18px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-control-line); background: transparent; }
-.btn:hover { background: var(--lc-hover); }
+@media (hover: hover) { .btn:hover { background: var(--lc-hover); } }
+.btn:active:not(:disabled) { background: var(--lc-press); }
 .btn.primary { background: var(--lc-accent-fill); border-color: var(--lc-accent-line); color: var(--lc-accent-ink); }
 .btn:disabled { opacity: .5; cursor: default; }
 .formerr { color: var(--lc-error-ink); font-size: 14px; }
@@ -802,6 +839,9 @@ class LightCompanionCard extends HTMLElement {
     try {
       await this._hass.callWS({ type: "lightcompanion/suggestions/forget", text });
       this._sugError = false;
+      // Gone at once, also when the refresh below fails and keeps the old list.
+      const rest = (this._sugs || []).filter((x) => x.text !== text);
+      this._sugs = rest.length ? rest : null;
     } catch (err) {
       console.debug("lightcompanion: suggestion not removed", err);
       this._sugError = true;
@@ -961,6 +1001,7 @@ class LightCompanionCard extends HTMLElement {
     this._elInput.setAttribute("aria-label", this._placeholder());
     this._elMic.setAttribute("aria-label", this._voice ? t("micStop") : t("mic"));
     this._elMic.dataset.tip = this._voice ? t("micStop") : t("mic");
+    this._elMic.setAttribute("aria-pressed", String(!!this._voice));
     this._elSend.setAttribute("aria-label", t("send"));
     this._elSend.dataset.tip = t("send");
     this._elGear.setAttribute("aria-label", t("settings"));
@@ -1002,6 +1043,32 @@ class LightCompanionCard extends HTMLElement {
 
   _touch() { return !!window.matchMedia?.("(pointer: coarse)").matches; }
 
+  /* The keyboard is up when the visual viewport is clearly lower than the tallest one seen at
+     this width. A rotation or a pinch zoom changes the width too and starts the measure over;
+     the keyboard never changes the width. */
+  _vvStart() {
+    const vv = window.visualViewport;
+    this._vvWidth = vv ? vv.width : window.innerWidth;
+    this._vvTall = vv ? vv.height : window.innerHeight;
+    this._vvUp = false;
+    this._vvLow = null;
+  }
+
+  _keyboardUp(vv) {
+    if (Math.abs(vv.width - this._vvWidth) > 1) {
+      // New width: the old height says nothing. A keyboard that was up stays up until the
+      // height grows again from this one.
+      this._vvWidth = vv.width;
+      this._vvTall = vv.height;
+      this._vvLow = this._vvUp ? vv.height : null;
+      return this._vvUp;
+    }
+    if (this._vvLow !== null && vv.height - this._vvLow >= KEYBOARD_MIN) this._vvLow = null;
+    this._vvTall = Math.max(this._vvTall, vv.height);
+    this._vvUp = this._vvLow !== null || this._vvTall - vv.height >= KEYBOARD_MIN;
+    return this._vvUp;
+  }
+
   /* Inline use on a touch device (tablets, fullscreen: never): the open keyboard leaves little
      room, so the card gets a lower maximum height and the composer is brought into view once
      per keyboard opening. Only a resize of the visual viewport counts; scrolling is the user's. */
@@ -1009,7 +1076,7 @@ class LightCompanionCard extends HTMLElement {
     const vv = window.visualViewport;
     if (!vv || this._fs || !this._touch() || this._kbListen) return;
     this._kbListen = true;
-    this._kbBase = vv.height;
+    this._vvStart();
     this._kbSeen = false;
     vv.addEventListener("resize", this._onVv);
   }
@@ -1034,9 +1101,8 @@ class LightCompanionCard extends HTMLElement {
   _fitKeyboard() {
     const vv = window.visualViewport;
     if (!vv || !this._kbListen) return;
-    this._kbBase = Math.max(this._kbBase, vv.height);
     clearTimeout(this._kbTimer);
-    if (this._kbBase - vv.height < KEYBOARD_MIN) { this._kbSeen = false; this._setKb(null); return; }
+    if (!this._keyboardUp(vv)) { this._kbSeen = false; this._setKb(null); return; }
     const root = getComputedStyle(document.documentElement);
     const header = (parseFloat(root.getPropertyValue("--header-height")) || 56) + 8;
     const limit = parseFloat(getComputedStyle(this._elCard).maxHeight);
@@ -1072,15 +1138,19 @@ class LightCompanionCard extends HTMLElement {
   }
 
   _openFullscreen() {
-    if (this._fs) return;
+    // A late voice failure can arrive after the card left the page: nothing to open then.
+    if (this._fs || !this.isConnected) return;
     this._endKeyboard();
     this._syncTone();
-    // The inline card keeps its size behind the dialog: the page must not jump.
-    this._elCard.style.height = `${this._elCard.getBoundingClientRect().height}px`;
-    this._fs = true;
-    this._fsBase = window.visualViewport?.height || window.innerHeight;
+    const height = this._elCard.getBoundingClientRect().height;
     this._elFs.hidden = false;
-    if (this._fsNative) this._elFs.showModal();
+    if (this._fsNative) {
+      try { this._elFs.showModal(); } catch (_e) { return; }
+    }
+    // The inline card keeps its size behind the dialog: the page must not jump.
+    this._elCard.style.height = `${height}px`;
+    this._fs = true;
+    this._vvStart();
     this._moveChat(this._elFs);
     this._fitFullscreen();
     window.visualViewport?.addEventListener("resize", this._onFsVv);
@@ -1110,10 +1180,9 @@ class LightCompanionCard extends HTMLElement {
     const vv = window.visualViewport;
     if (!vv || !this._fs) return;
     const end = atEnd(this._elMsgs);
-    this._fsBase = Math.max(this._fsBase, vv.height);
     this._elFs.style.setProperty("--vv-top", `${Math.max(0, vv.offsetTop)}px`);
     this._elFs.style.setProperty("--vv-height", `${vv.height}px`);
-    this._elFs.classList.toggle("kb", this._fsBase - vv.height >= KEYBOARD_MIN);
+    this._elFs.classList.toggle("kb", this._keyboardUp(vv));
     if (end) this._elMsgs.scrollTop = this._elMsgs.scrollHeight;
   }
 
@@ -1341,6 +1410,7 @@ class LightCompanionCard extends HTMLElement {
   _setListening(on) {
     const t = makeT(this._hass);
     this._elMic.classList.toggle("rec", on);
+    this._elMic.setAttribute("aria-pressed", String(!!on));
     this._elMic.setAttribute("aria-label", on ? t("micStop") : t("mic"));
     this._elMic.dataset.tip = on ? t("micStop") : t("mic");
     this._elInput.placeholder = on ? t("listening") : this._placeholder();
@@ -1418,6 +1488,7 @@ class LightCompanionCard extends HTMLElement {
   /* No voice path in this browser (the Home Assistant app over plain HTTP has neither the
      microphone API nor speech recognition): the keyboard's own dictation still works. */
   _voiceUnavailable() {
+    if (!this.isConnected) return;
     const t = makeT(this._hass);
     const secure = window.isSecureContext;
     if (!secure && !this._touch()) { this._push("bot", t("voiceHttps"), true); return; }
