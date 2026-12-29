@@ -1,6 +1,6 @@
 # Light Companion
 
-**Version: 1.4.1**
+**Version: 1.5.0**
 
 Home Assistant integration that turns chat or voice ("disco like the music, but dark colors") into a
 validated light plan and plays it with a local effect engine on the lights of your rooms. You just say
@@ -34,10 +34,29 @@ integration's **Configure** dialog; on desktop the card also has a settings butt
 ```yaml
 type: custom:lightcompanion-card
 area: living_room   # optional: the room this card sits in
+appearance: glass   # optional: theme (default) or glass
+fullscreen: auto    # optional: auto (default), always or never
 ```
 
 The card is loaded automatically and shows up in the card picker. An optional sidebar panel
 ("Show sidebar panel" option) is hidden by default. The card is a chat only, without a room picker.
+
+Without a conversation the card is compact: a header with the number of lights that are on, a hint,
+up to three suggestions and the input. It grows with the chat.
+
+- `appearance: theme` follows your Home Assistant theme. `appearance: glass` draws a translucent card
+  with a thin line and an amber accent, for dashboards with a picture or a gradient behind the cards.
+  A theme can set the card's colors through `--lightcompanion-*` variables, for example
+  `--lightcompanion-accent`.
+- `fullscreen: auto` opens the chat full screen when you tap the input on a phone, with the input fixed
+  above the keyboard. `always` does this on every device, `never` keeps the chat inside the card.
+
+### Suggestions
+
+The chips under the hint fit the moment (time of day, weather, lights that are on, music). What you
+asked for before joins them once you have used it twice, in your own words, so a tap repeats exactly
+that command (a long request is kept under a short summary). Questions, complaints and a plain
+"thanks" are never remembered. The ✕ on such a chip removes it for good.
 
 ### Rooms
 

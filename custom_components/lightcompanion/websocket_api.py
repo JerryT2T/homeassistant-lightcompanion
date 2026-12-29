@@ -28,7 +28,7 @@ from .const import (
 from .engine import EffectBlockedError
 from .lights import async_list_areas
 from .settings import Settings, validate_options
-from .suggest import FavoriteBook, async_situation, build_suggestions, short_label
+from .suggest import FavoriteBook, async_situation, build_suggestions, favorite_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ FAVORITES_KEY = f"{DOMAIN}.favorites"
 FAVORITES_SAVE_DELAY = 30
 MAX_CHAT_ROOMS = 50
 MAX_CONVERSATION_ID = 100
+MAX_FORGET_TEXT = 200
 SUBSCRIBE_REFRESH = timedelta(seconds=10)
 
 
@@ -71,22 +72,26 @@ def _user_id(connection: websocket_api.ActiveConnection) -> str | None:
     return getattr(user, "id", None)
 
 
+def _save_favorites(hass: HomeAssistant, book: FavoriteBook) -> None:
+    store = hass.data[DOMAIN].get(_FAVORITES_STORE)
+    if store is not None:
+        store.async_delay_save(book.as_data, FAVORITES_SAVE_DELAY)
+
+
 async def _remember_favorite(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, text: str, result: Any
 ) -> None:
     """Remember what the user had done, short, for the quick suggestions."""
     if not getattr(result, "applied", False) or getattr(result, "error", None):
         return
-    label = short_label(text, getattr(result, "label", ""))
+    label = favorite_label(text, getattr(result, "label", ""))
     if not label:
         return
     from homeassistant.util import dt as dt_util
 
     book = await _favorites(hass)
     if book.record(_user_id(connection), label, dt_util.now().hour):
-        store = hass.data[DOMAIN].get(_FAVORITES_STORE)
-        if store is not None:
-            store.async_delay_save(book.as_data, FAVORITES_SAVE_DELAY)
+        _save_favorites(hass, book)
 
 
 def _not_loaded(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
@@ -260,6 +265,24 @@ async def ws_suggestions(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "lightcompanion/suggestions/forget",
+        vol.Required("text"): vol.All(str, vol.Length(min=1, max=MAX_FORGET_TEXT)),
+    }
+)
+@websocket_api.async_response
+async def ws_suggestions_forget(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove one of the user's own quick suggestions."""
+    book = await _favorites(hass)
+    removed = book.forget(_user_id(connection), msg["text"])
+    if removed:
+        _save_favorites(hass, book)
+    connection.send_result(msg["id"], {"removed": removed})
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "lightcompanion/history",
         vol.Optional("area_id"): _ROOM_HINT,
         vol.Optional("conversation_id"): _CONVERSATION_ID,
@@ -423,6 +446,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_settings_set,
         ws_subscribe,
         ws_suggestions,
+        ws_suggestions_forget,
     ):
         websocket_api.async_register_command(hass, handler)
     store[_REGISTERED] = True

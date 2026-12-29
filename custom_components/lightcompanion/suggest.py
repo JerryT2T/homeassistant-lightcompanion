@@ -6,6 +6,7 @@ Assistant). ``async_situation`` reads states lazily and never controls anything.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ MAX_LABEL = 40
 MAX_LABEL_WORDS = 6
 MAX_FAVORITES_PER_USER = 30
 MAX_USERS = 20
+MIN_FAVORITE_USES = 2  # asked once is not a favorite yet
 RECENT_S = 7 * 24 * 3600
 
 DARK_WEATHER = frozenset(
@@ -191,6 +193,137 @@ def build_suggestions(
     return out
 
 
+# Always a question, whatever follows.
+_QUESTION_ALWAYS = frozenset({"warum", "wieso", "weshalb", "wer", "why", "who"})
+# A question only with a verb behind it ("wie hell ist es"), not as a comparison ("wie im Kino").
+_QUESTION_WORDS = frozenset(
+    {
+        "was",
+        "wie",
+        "wo",
+        "wann",
+        "welche",
+        "welcher",
+        "welches",
+        "welchen",
+        "welchem",
+        "what",
+        "how",
+        "where",
+        "when",
+        "which",
+    }
+)
+_QUESTION_VERBS = frozenset(
+    {
+        "ist",
+        "sind",
+        "war",
+        "waren",
+        "wird",
+        "werden",
+        "bin",
+        "bist",
+        "kann",
+        "kannst",
+        "können",
+        "könnt",
+        "soll",
+        "sollte",
+        "sollen",
+        "geht",
+        "gehen",
+        "läuft",
+        "laufen",
+        "brennt",
+        "brennen",
+        "leuchtet",
+        "leuchten",
+        "macht",
+        "machst",
+        "hat",
+        "hast",
+        "habe",
+        "haben",
+        "gibt",
+        "kostet",
+        "is",
+        "are",
+        "am",
+        "was",
+        "were",
+        "do",
+        "does",
+        "did",
+        "can",
+        "could",
+        "should",
+        "would",
+        "will",
+    }
+)
+_QUESTION_CONTRACTION = re.compile(r"^[^\W\d_]+'(?:s|re|d|ll)\b")
+_WORD = re.compile(r"[^\W\d_]+")
+_COMPLAINT = re.compile(
+    r"""\b(?:
+        nein
+      | nicht\ das(?=$|[.!])
+      | seh(?:e)?\ (?:(?:ich|das|es|davon|da|immer|noch|gar|hier|aber)\ )*nichts?
+      | (?:geht|funktioniert|klappt|passiert|tut\ sich)
+        \ (?:(?:das|es|so|immer|noch|gar|leider|hier|aber)\ )*nichts?
+      | stimmt\ (?:(?:so|immer|noch|gar|aber)\ )*nicht
+      | falsch(?:e[rsnm]?)?
+      | wrong
+      | (?:doesn'?t|does\ not|didn'?t|did\ not|isn'?t|is\ not|not)\ work(?:ing)?
+      | (?:that'?s|that\ is|this\ is|it'?s|it\ is)\ not\ right
+      | (?:can'?t|cannot|don'?t)\ see
+      | nothing\ happen(?:s|ed)
+    )\b
+    | ^nicht\ das\b
+    | ^no(?:$|[,!]|\.(?!\s*\d))
+    | ^(?:nö+|nee+|nope)(?:$|[\s,.!])""",
+    re.VERBOSE,
+)
+# A whole input that is no command at all.
+_COURTESY = re.compile(
+    r"^(?:danke(?:schön|\ schön|\ dir)?|vielen\ dank|thanks?|thank\ you|ok(?:ay)?|super|passt"
+    r"|perfekt|ja|yes|hallo|hi|hey)[\s.!]*$"
+)
+
+
+def _is_question(clean: str) -> bool:
+    if "?" in clean:
+        return True
+    words = _WORD.findall(clean)
+    if not words:
+        return False
+    if words[0] in _QUESTION_ALWAYS:
+        return True
+    if words[0] not in _QUESTION_WORDS:
+        return False
+    return bool(_QUESTION_CONTRACTION.match(clean)) or any(w in _QUESTION_VERBS for w in words[1:])
+
+
+def is_storable_command(text: str) -> bool:
+    """Whether an input may become a suggestion: never a question, a complaint or a thank-you."""
+    clean = " ".join(str(text or "").split()).casefold().replace("\u2019", "'")
+    if not clean or _is_question(clean) or _COURTESY.match(clean):
+        return False
+    return not _COMPLAINT.search(clean)
+
+
+def favorite_label(text: str, ai_label: str | None) -> str:
+    """What to store for one chat input, "" for nothing.
+
+    The user's own words when they are short: a tap then repeats exactly that command, and the
+    same sentence always lands on the same entry. Only a long input uses the AI's summary.
+    """
+    if not is_storable_command(text):
+        return ""
+    label = short_label(text, ai_label)[:MAX_LABEL].rstrip()
+    return label if is_storable_command(label) else ""
+
+
 def short_label(text: str, ai_label: str | None) -> str:
     """The tap text to remember: the user's own words when short, else the AI's summary."""
     own = " ".join(str(text or "").split())
@@ -198,6 +331,28 @@ def short_label(text: str, ai_label: str | None) -> str:
         return own.rstrip(".!")
     label = " ".join(str(ai_label or "").split()).strip(" .!\"'")
     return label[:MAX_LABEL] if label else ""
+
+
+def _number(value: Any) -> float:
+    ok = isinstance(value, int | float) and not isinstance(value, bool) and value >= 0
+    return float(value) if ok else 0.0
+
+
+def _clean_item(raw: Any) -> dict[str, Any] | None:
+    """One stored entry with every field in its expected shape, None for junk."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("label"), str):
+        return None
+    label = " ".join(raw["label"].split())[:MAX_LABEL]
+    if not label:
+        return None
+    hours = raw.get("hours")
+    whole = isinstance(hours, list) and len(hours) == 24
+    return {
+        "label": label,
+        "count": int(_number(raw.get("count"))),
+        "hours": [int(_number(h)) for h in hours] if whole else [0] * 24,
+        "last": _number(raw.get("last")),
+    }
 
 
 class FavoriteBook:
@@ -209,13 +364,7 @@ class FavoriteBook:
         self._now = now
         self._users: dict[str, list[dict[str, Any]]] = {}
         for user, items in dict((data or {}).get("users") or {}).items():
-            clean = [
-                i for i in (items or []) if isinstance(i, dict) and isinstance(i.get("label"), str)
-            ]
-            for item in clean:
-                hours = item.get("hours")
-                if not (isinstance(hours, list) and len(hours) == 24):
-                    item["hours"] = [0] * 24
+            clean = [c for c in map(_clean_item, items or []) if c]
             self._users[str(user)] = clean[:MAX_FAVORITES_PER_USER]
 
     def as_data(self) -> dict[str, Any]:
@@ -223,7 +372,7 @@ class FavoriteBook:
 
     def record(self, user: str | None, label: str, hour: int) -> bool:
         label = " ".join(str(label or "").split())[:MAX_LABEL]
-        if not user or not label:
+        if not user or not is_storable_command(label):
             return False
         items = self._users.setdefault(str(user), [])
         key = label.casefold()
@@ -235,8 +384,14 @@ class FavoriteBook:
         item["hours"][hour % 24] += 1
         item["last"] = self._now()
         if len(items) > MAX_FAVORITES_PER_USER:
-            items.sort(key=lambda i: (i["count"], i["last"]), reverse=True)
-            del items[MAX_FAVORITES_PER_USER:]
+            # Never the entry just used: a new one could otherwise not reach a second use.
+            # Entries that are no longer offered go first.
+            rest = sorted(
+                (i for i in items if i is not item),
+                key=lambda i: (is_storable_command(i["label"]), i["count"], i["last"]),
+                reverse=True,
+            )
+            items[:] = [*rest[: MAX_FAVORITES_PER_USER - 1], item]
         if len(self._users) > MAX_USERS:
             oldest = min(
                 self._users, key=lambda u: max((i["last"] for i in self._users[u]), default=0)
@@ -244,9 +399,27 @@ class FavoriteBook:
             self._users.pop(oldest, None)
         return True
 
-    def top(self, user: str | None, hour: int, limit: int = MAX_FAVORITES_SHOWN) -> list[str]:
-        """The user's labels that fit this hour best; the most recent one is always a candidate."""
+    def forget(self, user: str | None, label: str) -> bool:
+        """Drop the user's entry with this label (any case, any spacing)."""
         items = self._users.get(str(user)) if user else None
+        if not items:
+            return False
+        key = " ".join(str(label or "").split()).casefold()
+        kept = [i for i in items if " ".join(i["label"].split()).casefold() != key]
+        if len(kept) == len(items):
+            return False
+        items[:] = kept
+        return True
+
+    def top(self, user: str | None, hour: int, limit: int = MAX_FAVORITES_SHOWN) -> list[str]:
+        """The repeated labels that fit this hour best; the latest of them is always a candidate."""
+        stored = self._users.get(str(user), []) if user else []
+        # A stored question or complaint (from 1.4.x) stays in the file but is never offered.
+        items = [
+            i
+            for i in stored
+            if int(i.get("count", 0)) >= MIN_FAVORITE_USES and is_storable_command(i["label"])
+        ]
         if not items:
             return []
         now = self._now()
