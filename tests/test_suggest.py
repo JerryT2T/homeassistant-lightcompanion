@@ -195,3 +195,20 @@ def test_favorite_book_cleans_unstorable_entries_on_load() -> None:
     items = [{"label": "Sehe das nicht?", "count": 5}, {"label": "Kino an", "count": 2}]
     book = FavoriteBook({"users": {"u1": items}})
     assert [i["label"] for i in book.as_data()["users"]["u1"]] == ["Kino an"]
+
+
+def test_favorite_book_keeps_a_new_entry_when_full() -> None:
+    clock = [1000.0]
+    book = FavoriteBook(now=lambda: clock[0])
+    for n in range(suggest.MAX_FAVORITES_PER_USER):
+        for _ in range(2):
+            clock[0] += 1
+            book.record("u1", f"Szene {n}", 20)
+    clock[0] += 1
+    book.record("u1", "Neu", 20)  # the book is full of repeated entries
+    labels = [i["label"] for i in book.as_data()["users"]["u1"]]
+    assert len(labels) == suggest.MAX_FAVORITES_PER_USER
+    assert "Neu" in labels and "Szene 0" not in labels  # the stalest one made room
+    clock[0] += 1
+    book.record("u1", "Neu", 20)
+    assert "Neu" in book.top("u1", 20)

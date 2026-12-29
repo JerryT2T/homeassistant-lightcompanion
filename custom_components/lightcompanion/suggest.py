@@ -300,8 +300,13 @@ class FavoriteBook:
         item["hours"][hour % 24] += 1
         item["last"] = self._now()
         if len(items) > MAX_FAVORITES_PER_USER:
-            items.sort(key=lambda i: (i["count"], i["last"]), reverse=True)
-            del items[MAX_FAVORITES_PER_USER:]
+            # Never the entry just used: a new one could otherwise not reach a second use.
+            rest = sorted(
+                (i for i in items if i is not item),
+                key=lambda i: (i["count"], i["last"]),
+                reverse=True,
+            )
+            items[:] = [*rest[: MAX_FAVORITES_PER_USER - 1], item]
         if len(self._users) > MAX_USERS:
             oldest = min(
                 self._users, key=lambda u: max((i["last"] for i in self._users[u]), default=0)
