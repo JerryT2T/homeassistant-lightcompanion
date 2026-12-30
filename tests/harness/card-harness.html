@@ -104,6 +104,8 @@ let turns = {
   error: [turn("Mach das Ding da an", "Daraus konnte ich keinen sicheren Lichtplan machen. Es wurde nichts geändert.", "failed")],
   ask: [turn("Mach Party", "Gern! Wo soll die Party steigen?", "asked", { suggestions: ["Wohnbereich", "Überall", "Nur Küche"] })],
 }[state];
+// The server stamps every turn: a minute apart, the last one a minute ago.
+turns.forEach((x, i) => { x.at = Date.now() / 1000 - (turns.length - i) * 60; });
 
 const settings = { llm_provider: "ai_task", ai_calls_per_hour: 50, light_rate: 4, allow_strobe: false, excluded_lights: [], exclude_keywords: ["aquarium"], player_overrides: {}, default_area: null, show_panel: false, special_lights: {}, room_notes: {}, has_api_key: false };
 const run = (look, source = "chat", minutes = null) => ({ active: true, action: look.action, pattern: look.pattern, palette: look.palette,

@@ -67,7 +67,12 @@ async def test_chat_and_unknown_area(hass: HomeAssistant, entry, mock_runtime) -
     await hass.async_block_till_done()
     assert conn.send_result.call_args.args[1]["reply"] == "ok"
     mock_runtime.planner.async_converse.assert_awaited_once_with(
-        "hi", None, area_id=area.id, conversation="user:u1:" + area.id, dry_run=False
+        "hi",
+        None,
+        area_id=area.id,
+        conversation="user:u1:" + area.id,
+        dry_run=False,
+        follow_up=False,
     )
 
     # No card room at all: the AI works the room out on its own.
@@ -75,7 +80,7 @@ async def test_chat_and_unknown_area(hass: HomeAssistant, entry, mock_runtime) -
     ws.ws_chat(hass, conn, {"id": 3, "text": "kitchen blue", "conversation_id": "tablet"})
     await hass.async_block_till_done()
     mock_runtime.planner.async_converse.assert_awaited_with(
-        "kitchen blue", None, area_id=None, conversation="id:tablet", dry_run=False
+        "kitchen blue", None, area_id=None, conversation="id:tablet", dry_run=False, follow_up=False
     )
 
     conn = _conn()
@@ -156,9 +161,12 @@ async def test_chat_follow_up_stays_out_of_the_suggestions(
     await hass.async_block_till_done()
     assert conn.send_result.call_args.args[1]["reply"] == "ok"
     assert (await ws._favorites(hass)).as_data()["users"].get("u1", []) == []
+    # ... and the planner hears that it refines the wish before it.
+    assert mock_runtime.planner.async_converse.call_args.kwargs["follow_up"] is True
 
     ws.ws_chat(hass, _conn(), {"id": 2, "text": "Etwas heller", "remember": True})
     await hass.async_block_till_done()
+    assert mock_runtime.planner.async_converse.call_args.kwargs["follow_up"] is False
     assert [i["label"] for i in (await ws._favorites(hass)).as_data()["users"]["u1"]] == [
         "Etwas heller"
     ]

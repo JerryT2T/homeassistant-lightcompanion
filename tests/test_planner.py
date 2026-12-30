@@ -661,6 +661,43 @@ def test_follow_music_is_tracked_per_room(home):
     assert set(p.status()["follow"]) == {"cinema", "kitchen"}
 
 
+def test_a_one_tap_follow_up_keeps_the_wish_the_music_follows(home):
+    async def go():
+        follow = {**GOOD, "rooms": ["kitchen"], "follow_music": True}
+        p, hass, client, _, mus = build(follow, follow, MUSIC_PLAN)
+        mus.current = track("u1")
+        await p.async_converse("Disco, aber dunkle Farben", "de", area_id="kitchen")
+        await p.async_converse("Etwas heller", "de", area_id="kitchen", follow_up=True)
+        mus.cb(track("u2", title="New Song"))
+        await settle(hass)
+        return client
+
+    task, instructions, _ = run(go()).calls[2]
+    assert task == planner_mod.TASK_MUSIC
+    assert "Disco, aber dunkle Farben" in instructions and "Etwas heller" in instructions
+
+
+def test_a_typed_wish_replaces_the_one_before_and_follow_ups_do_not_pile_up(home):
+    assert planner_mod._refined_wish("", "brighter") == "brighter"
+    wish = "disco"
+    for step in ("a", "b", "c", "d"):
+        wish = planner_mod._refined_wish(wish, step)
+    assert wish.split("\n") == ["disco", "b", "c", "d"]
+
+    async def go():
+        follow = {**GOOD, "rooms": ["kitchen"], "follow_music": True}
+        p, hass, client, _, mus = build(follow, follow, MUSIC_PLAN)
+        mus.current = track("u1")
+        await p.async_converse("Disco, aber dunkle Farben", "de", area_id="kitchen")
+        await p.async_converse("Jetzt lieber Strand", "de", area_id="kitchen")
+        mus.cb(track("u2", title="New Song"))
+        await settle(hass)
+        return client
+
+    instructions = run(go()).calls[2][1]
+    assert "Jetzt lieber Strand" in instructions and "dunkle Farben" not in instructions
+
+
 # --- conversation memory, questions, context ---
 
 

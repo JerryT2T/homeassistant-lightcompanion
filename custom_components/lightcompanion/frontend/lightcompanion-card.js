@@ -10,6 +10,8 @@ const MAX_SWATCHES = 5; // colors drawn for one look
 const MAX_NAME = 16; // a longer first name does not fit the greeting
 const RISE_MS = 220; // how long a new message takes to slide in (the "rise" animation)
 const METER_FROM = 0.8; // the AI budget is only worth showing when it runs out
+const CHAT_MEMORY_MS = 30 * 60 * 1000; // the server forgets a chat after half an hour without a turn
+const SHORT_FIELD = 304; // px: a composer narrower than this has no room for the full placeholder
 const PHONE_QUERY = "(pointer: coarse) and (max-width: 699.98px)";
 const APPEARANCES = ["theme", "glass"];
 const FULLSCREEN_MODES = ["auto", "always", "never"];
@@ -22,6 +24,7 @@ const FALLBACK_KEYS = ["cozy", "bright", "party", "all_off"]; // icons of the bu
 const STRINGS = {
   en: {
     placeholder: "What should the light do?",
+    placeholderShort: "Your wish…",
     roomsHint: "Just say it: rooms, floors, lamps, a mood, a duration. I ask if something is unclear.",
     newChat: "New chat",
     wholeHome: "Whole home",
@@ -43,7 +46,7 @@ const STRINGS = {
     dimmer: "A bit dimmer",
     warmer: "A bit warmer",
     reset: "Reset",
-    resetTip: "Back to how the lights were before",
+    resetTip: "Back to the lights before Light Companion",
     resetDone: "Done — the lights are back to how they were before.",
     resetNone: "Nothing from Light Companion is running there any more.",
     send: "Send",
@@ -154,6 +157,7 @@ const STRINGS = {
   },
   de: {
     placeholder: "Was soll das Licht tun?",
+    placeholderShort: "Dein Wunsch…",
     roomsHint: "Sag es einfach: Räume, Etagen, Lampen, eine Stimmung, eine Dauer. Wenn etwas unklar ist, frage ich nach.",
     newChat: "Neuer Chat",
     wholeHome: "Ganzes Zuhause",
@@ -175,7 +179,7 @@ const STRINGS = {
     dimmer: "Etwas dunkler",
     warmer: "Etwas wärmer",
     reset: "Zurücksetzen",
-    resetTip: "Lichter wieder wie vorher",
+    resetTip: "Zurück zum Licht vor Light Companion",
     resetDone: "Erledigt — die Lichter sind wieder wie vorher.",
     resetNone: "Dort läuft nichts mehr von Light Companion.",
     send: "Senden",
@@ -552,6 +556,7 @@ button:disabled { cursor: default; }
   [data-tip].tip-up::after { top: auto; bottom: calc(100% + 6px); }
   [data-tip].tip-c::after { right: auto; left: 50%; transform: translateX(-50%); }
   [data-tip].tip-l::after { right: auto; left: 0; }
+  [data-tip].tip-side::after { top: 50%; right: calc(100% + 6px); transform: translateY(-50%); }
   [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: .5s; }
 }
 
@@ -559,8 +564,11 @@ button:disabled { cursor: default; }
    content up to --lc-max; from there on the message list scrolls. */
 ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: var(--lc-max); overflow: hidden; position: relative; isolation: isolate; color: var(--lc-text); }
 :host([fill]) ha-card { flex: 1 1 auto; max-height: none; }
-.side { position: relative; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 12px 14px; }
-.chat { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; background: var(--lc-well); border-top: 1px solid var(--lc-line); }
+/* The chat gives way first (shrink 1000 : 1) down to its minimum; only then the stage shrinks
+   and scrolls, so a full stage (lamp list, several rooms) never pushes the chat out. */
+.side { position: relative; flex: 0 1 auto; min-width: 0; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 12px 14px; }
+.side > * { flex: none; }
+.chat { flex: 1 1000 auto; min-height: 190px; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; background: var(--lc-well); border-top: 1px solid var(--lc-line); }
 
 /* the stage */
 .glow { position: absolute; z-index: 0; inset: 0; overflow: hidden; pointer-events: none; }
@@ -704,7 +712,8 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 .composer { flex: none; padding: 8px 14px 14px; }
 .field { display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 4px 4px 4px 8px; border-radius: calc(var(--lc-control-radius) + 12px);
   background: var(--lc-field); box-shadow: inset 0 0 0 1px var(--lc-control-line); transition: box-shadow .15s ease, background .15s ease; }
-.field:focus-within { box-shadow: inset 0 0 0 1.5px var(--lc-accent), 0 0 0 4px var(--lc-accent-fill); }
+.field:focus-within { box-shadow: inset 0 0 0 1.5px var(--lc-accent), 0 0 0 4px var(--lc-accent-fill);
+  outline: 2px solid transparent; outline-offset: 2px; /* the ring forced-colors mode draws */ }
 .field input { flex: 1; min-width: 0; min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--lc-text); font: inherit; font-size: 16px; text-overflow: ellipsis; outline: none; }
 .field input::placeholder { color: var(--lc-muted); opacity: 1; text-overflow: ellipsis; }
 .field input:disabled { opacity: .6; }
@@ -713,6 +722,7 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
   .composer { padding-left: 8px; padding-right: 8px; }
   .field input { padding: 0 4px; }
   .field input::placeholder { font-size: 15px; }
+  .where { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 }
 .cbtn { position: relative; width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--lc-muted); display: grid; place-items: center; padding: 0;
   transition: background .15s ease, color .15s ease, transform .1s ease; }
@@ -740,16 +750,19 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 /* inline keyboard on touch: the card fits the visible area, the stage shrinks */
 ha-card.kb { --lc-orb: 36px; }
 ha-card.kb .side { padding: 8px 12px; gap: 6px; }
-ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .lamps { display: none; }
+ha-card.kb .chat { min-height: 150px; }
+ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .lamps, ha-card.kb .now { display: none; }
 
 /* wide: the stage as a column left of the chat; still only as high as the content */
 @container (min-width: 700px) {
+  ha-card.kb .now { display: flex; }
   ha-card { --lc-orb: 84px; flex-direction: row; align-items: stretch; }
-  .side { flex: 0 0 clamp(264px, 26%, 344px); padding: 18px 16px 16px; gap: 14px; overflow: hidden auto; }
+  .side { flex: 0 0 clamp(264px, 26%, 344px); padding: 18px 16px 16px; gap: 14px; }
   .halo { left: -15%; top: -120px; width: 130%; height: 340px; }
   .head { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 10px; }
   .info { align-items: center; max-width: 100%; }
-  .where { font-size: 18px; white-space: normal; text-align: center; overflow-wrap: break-word; padding: 0 4px; }
+  .where { font-size: 18px; white-space: normal; text-align: center; overflow-wrap: break-word; padding: 0 4px;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .lampsbtn { margin: 2px 0 -4px; align-items: center; }
   .dots { flex-wrap: wrap; justify-content: center; }
   .meter { margin-top: 12px; }
@@ -759,18 +772,22 @@ ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .lamps { display: none; }
   .composer { padding: 8px max(20px, calc((100% - 880px) / 2)) 18px; }
   :host([fill]) .msgs > .empty:first-child { margin-block: auto; }
 }
-/* narrow: three suggestions are enough, and several running rooms become one-line rows so
-   the chat keeps its room */
+/* narrow: three suggestions are enough, and three or more running rooms become one-line rows
+   so the chat keeps its room; the time left stays readable, what runs gives way first */
 @container (max-width: 699.98px) {
   .sugs > .chip:nth-child(n + 4) { display: none; }
-  ha-card.kb .now { display: none; }
-  .now:has(.tile + .tile) { gap: 6px; }
-  .now:has(.tile + .tile) .tile { padding: 2px 2px 2px 8px; border-radius: 14px; }
-  .now:has(.tile + .tile) .tile .sw { width: 28px; height: 28px; border-radius: 8px; }
-  .now:has(.tile + .tile) .tile .sw svg { width: 15px; height: 15px; }
-  .now:has(.tile + .tile) .tile .tx { flex-direction: row; align-items: baseline; gap: 8px; }
-  .now:has(.tile + .tile) .tile .t1 { flex: 0 1 auto; max-width: 55%; }
-  .now:has(.tile + .tile) .tile .t2 { flex: 1 1 0; min-width: 0; display: block; white-space: nowrap; text-overflow: ellipsis; }
+  .now:has(.tile + .tile + .tile) { gap: 6px; }
+  .now:has(.tile + .tile + .tile) .tile { padding: 2px 2px 2px 8px; border-radius: 14px; }
+  .now:has(.tile + .tile + .tile) .tile .sw { width: 28px; height: 28px; border-radius: 8px; }
+  .now:has(.tile + .tile + .tile) .tile .sw svg { width: 15px; height: 15px; }
+  .now:has(.tile + .tile + .tile) .tile .tx { flex-direction: row; align-items: baseline; gap: 0; }
+  .now:has(.tile + .tile + .tile) .tile .t1 { flex: 0 1 auto; min-width: 2.5em; margin-right: 8px; }
+  /* One row: what runs and the time left always show, the details give way first, then the
+     name. The shrink factor is that large so the name's share stays below a layout unit: any
+     fraction of a pixel taken from it would already put an ellipsis on it. */
+  .now:has(.tile + .tile + .tile) .tile .t2 { display: contents; }
+  .now:has(.tile + .tile + .tile) .tile .t2 > span { flex: none; white-space: pre; }
+  .now:has(.tile + .tile + .tile) .tile .t2 > .more { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* full-screen chat: a modal <dialog> (top layer); .plain is the fallback without <dialog>.
@@ -1081,36 +1098,39 @@ class LightCompanionCard extends HTMLElement {
     if (hadFocus) this._elMsgs.querySelector(".sug")?.focus({ preventScroll: true });
   }
 
-  /* The chat lives on the server for half an hour: bring it back after a reload. */
-  async _loadHistory() {
-    if (this._thread.length || !this._hass || this._loadError) return;
+  /* The chat lives on the server for half an hour: bring it back after a reload. With
+     `replace` the thread on screen gives way to the server's, but only when that one changed:
+     what only the card knows (a failed request, "Done — the lights are back") stays otherwise.
+     Resolves to whether the thread changed. */
+  async _loadHistory(replace = false) {
+    if ((this._thread.length && !replace) || !this._hass || this._loadError) return false;
     try {
       const res = await this._hass.callWS({ type: "lightcompanion/history", area_id: this._hint() });
-      if (this._thread.length) return;
       const turns = Array.isArray(res?.turns) ? res.turns : [];
+      const sig = `${turns.length}:${turns[turns.length - 1]?.at ?? ""}`;
+      if (replace ? this._busy || !turns.length || sig === this._histSig : this._thread.length) return false;
+      this._histSig = sig;
+      const thread = [];
       for (const turn of turns) {
         const applied = turn.outcome === "applied";
         const rooms = Array.isArray(turn.rooms) ? turn.rooms : [];
-        this._thread.push({ role: "user", text: String(turn.user || ""), err: false });
-        this._thread.push({ role: "bot", text: String(turn.reply || "…"), err: turn.outcome === "failed", applied,
+        thread.push({ role: "user", text: String(turn.user || ""), err: false });
+        thread.push({ role: "bot", text: String(turn.reply || "…"), err: turn.outcome === "failed", applied, when: Number(turn.at) * 1000,
           areas: applied ? rooms : [], kind: lookKind(turn.looks), looks: applied ? this._looks(turn.looks, rooms) : [] });
       }
+      this._thread = thread;
       const last = turns[turns.length - 1];
       this._quick = last?.outcome === "asked" && Array.isArray(last.suggestions) ? last.suggestions : [];
       if (Array.isArray(res?.areas) && res.areas.length) this._focus = res.areas;
-    } catch (_e) { /* older backend: no history */ }
+      return true;
+    } catch (_e) { return false; /* older backend: no history */ }
   }
 
   async _reloadHistory() {
     if (this._busy || this._reloading) return;
     this._reloading = true;
-    try {
-      const thread = this._thread;
-      this._thread = [];
-      await this._loadHistory();
-      if (!this._thread.length) this._thread = thread;
-      this._renderAll();
-    } finally { this._reloading = false; }
+    try { if (await this._loadHistory(true)) this._renderAll(); }
+    finally { this._reloading = false; }
   }
 
   _scheduleRetry() {
@@ -1189,10 +1209,10 @@ class LightCompanionCard extends HTMLElement {
     this._elLampsBtn = h("button", { class: "lampsbtn", type: "button", "aria-expanded": "false", "aria-controls": "lamps", disabled: true, onclick: () => this._toggleLamps() },
       h("span", { class: "line" }, this._elCount, icon("chevron")), this._elDots);
     this._elLampsBtn.querySelector("svg").setAttribute("class", "chev");
-    this._elMeter = h("div", { class: "meter tip-l", hidden: true });
+    this._elMeter = h("div", { class: "meter tip-up tip-l", hidden: true });
     const info = h("div", { class: "info" }, this._elWhere, this._elLampsBtn, this._elMeter);
-    this._elNew = h("button", { class: "iconbtn newchat", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
-    this._elGear = h("button", { class: "iconbtn gear-btn", type: "button", hidden: true, onclick: () => this._openSettings() }, icon("gear"));
+    this._elNew = h("button", { class: "iconbtn newchat tip-side", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
+    this._elGear = h("button", { class: "iconbtn gear-btn tip-side", type: "button", hidden: true, onclick: () => this._openSettings() }, icon("gear"));
     const tools = h("div", { class: "tools" }, this._elNew, this._elGear);
     this._elLamps = h("div", { class: "lamps", id: "lamps", role: "group", hidden: true });
     this._elNow = h("div", { class: "now" }); // no live region: the time left would be read out every minute
@@ -1207,7 +1227,10 @@ class LightCompanionCard extends HTMLElement {
     this._pinned = true;
     this._elMsgs.addEventListener("scroll", () => { this._pinned = atEnd(this._elMsgs); }, { passive: true });
     if (window.ResizeObserver) {
-      new ResizeObserver(() => { if (this._pinned) this._elMsgs.scrollTop = this._elMsgs.scrollHeight; }).observe(this._elMsgs);
+      new ResizeObserver(() => {
+        if (this._pinned) this._elMsgs.scrollTop = this._elMsgs.scrollHeight;
+        this._fitPlaceholder();
+      }).observe(this._elMsgs);
     }
     this._elInput = h("input", { type: "text", enterkeyhint: "send", autocomplete: "off", autocapitalize: "sentences",
       oninput: () => this._updateComposer(),
@@ -1245,7 +1268,7 @@ class LightCompanionCard extends HTMLElement {
     if (!this._built) return;
     const t = makeT(this._hass);
     this._elInput.placeholder = this._placeholder();
-    this._elInput.setAttribute("aria-label", this._placeholder());
+    this._elInput.setAttribute("aria-label", this._placeholder(true));
     this._elMic.setAttribute("aria-label", this._voice ? t("micStop") : t("mic"));
     this._elMic.dataset.tip = this._voice ? t("micStop") : t("mic");
     this._elMic.setAttribute("aria-pressed", String(!!this._voice));
@@ -1278,9 +1301,34 @@ class LightCompanionCard extends HTMLElement {
     if (!desktop && this._modalEl) this._closeSettings();
   }
 
-  _placeholder() {
+  /* The hint in the field; a narrow composer gets a short one instead of a cut-off sentence. */
+  _placeholder(full = false) {
     const t = makeT(this._hass);
-    return this._voice ? t("listening") : t("placeholder");
+    if (this._voice) return t("listening");
+    const width = this._elForm?.clientWidth || 0;
+    return !full && width && width < SHORT_FIELD ? t("placeholderShort") : t("placeholder");
+  }
+
+  _fitPlaceholder() {
+    if (this._elMic.classList.contains("rec")) return;
+    const text = this._placeholder();
+    if (this._elInput.placeholder !== text) this._elInput.placeholder = text;
+  }
+
+  /* A part that is drawn anew keeps the focus on the control with the same label. When that
+     control is gone, a keyboard user lands on `fallback` instead of on the page. Call before
+     the redraw; call what it returns after it. */
+  _holdFocus(box) {
+    const active = this.shadowRoot.activeElement;
+    if (!active || !box.contains(active)) return () => {};
+    const label = (el) => el.getAttribute("aria-label") || el.textContent;
+    const key = label(active);
+    const byKeys = active.matches(":focus-visible");
+    return (fallback) => {
+      const again = [...box.querySelectorAll("button")].find((b) => label(b) === key);
+      const target = again || (byKeys ? fallback : null);
+      if (target && !target.disabled && !target.hidden) target.focus({ preventScroll: true });
+    };
   }
 
   /* Send lights up once there is something to send. */
@@ -1563,7 +1611,7 @@ class LightCompanionCard extends HTMLElement {
     }
     const cols = off ? [] : runColors(eng).slice(0, MAX_SWATCHES);
     return {
-      area, off, cols, name: this._areaName(area), base: bits.filter(Boolean).join(" · "),
+      area, off, cols, name: this._areaName(area), bits: bits.filter(Boolean),
       live: !off && !!eng.pattern && eng.pattern !== "static",
       since: eng.since ? Date.parse(eng.since) : NaN, until: eng.until ? Date.parse(eng.until) : NaN,
     };
@@ -1587,7 +1635,7 @@ class LightCompanionCard extends HTMLElement {
 
     const tiles = running.slice(0, MAX_STATUS_ROOMS).map((a) => this._tileData(a));
     const rl = !!(follow && (follow.rate_limited || follow.status === "rate_limited" || follow.error === "rate_limited"));
-    const sig = JSON.stringify([makeLang(this._hass), running.length, rl, tiles.map((x) => [x.area, x.name, x.base, x.cols, x.off, x.live, Number.isNaN(x.until)])]);
+    const sig = JSON.stringify([makeLang(this._hass), running.length, rl, tiles.map((x) => [x.area, x.name, x.cols, x.off, x.live, Number.isNaN(x.until)])]);
     if (sig !== this._nowSig) {
       // Rebuilt only when what runs changes: a focused stop button keeps its focus between pushes.
       this._nowSig = sig;
@@ -1599,11 +1647,15 @@ class LightCompanionCard extends HTMLElement {
           sw.style.backgroundColor = css(x.cols[0]);
           sw.style.backgroundImage = `linear-gradient(135deg, ${stops.map(css).join(", ")})`;
         }
-        const t2 = h("div", { class: "t2" });
+        // What runs, its details, the time left: on a one-line row the details give way first.
+        const what = h("span", { class: "what" });
+        const more = h("span", { class: "more" });
+        const left = h("span", { class: "left" });
         const fill = h("i");
-        const stop = h("button", { class: "iconbtn stop tip-up", type: "button", "aria-label": `${t("stop")}: ${x.name}`, "data-tip": t("stop"), onclick: () => this._stop(x.area) }, icon("stop"));
-        this._tiles.set(x.area, { t2, fill });
-        return h("div", { class: "tile" }, sw, h("div", { class: "tx" }, h("div", { class: "t1", text: x.name }), t2), stop,
+        // The tip opens inside the tile: the stage clips what leaves it.
+        const stop = h("button", { class: "iconbtn stop tip-side", type: "button", "aria-label": `${t("stop")}: ${x.name}`, "data-tip": t("stop"), onclick: () => this._stop(x.area) }, icon("stop"));
+        this._tiles.set(x.area, { what, more, left, fill });
+        return h("div", { class: "tile" }, sw, h("div", { class: "tx" }, h("div", { class: "t1", text: x.name }), h("div", { class: "t2" }, what, more, left)), stop,
           Number.isNaN(x.until) ? null : h("div", { class: "bar", "aria-hidden": "true" }, fill));
       });
       if (running.length > 1) {
@@ -1611,23 +1663,31 @@ class LightCompanionCard extends HTMLElement {
         nodes.push(h("div", { class: "foot" }, extra > 0 ? h("span", { text: t("more").replace("{n}", String(extra)) }) : null,
           h("button", { class: "textbtn", type: "button", onclick: () => this._stop() }, t("stopAll"))));
       }
-      if (rl) nodes.push(h("div", { class: "warnline" }, icon("alert"), h("span", { text: t("rateLimitedNote") })));
+      if (rl) nodes.push(h("div", { class: "warnline", role: "status" }, icon("alert"), h("span", { text: t("rateLimitedNote") })));
+      const refocus = this._holdFocus(this._elNow);
       this._elNow.replaceChildren(...nodes);
+      refocus(this._elNow.querySelector("button") || this._elInput);
     }
     // Time left and progress move on with every push (the server sends one every 10 s).
     for (const x of tiles) {
       const refs = this._tiles?.get(x.area);
       if (!refs) continue;
-      refs.t2.textContent = [x.base, this._leftText(x.until)].filter(Boolean).join(" · ");
+      const [first, ...details] = x.bits;
+      const rest = this._leftText(x.until);
+      refs.what.textContent = first || "";
+      refs.more.textContent = details.map((d) => ` · ${d}`).join("");
+      refs.more.hidden = !details.length;
+      refs.left.textContent = rest ? (first ? " · " : "") + rest : "";
+      refs.left.hidden = !rest;
       if (!Number.isNaN(x.until) && !Number.isNaN(x.since) && x.until > x.since) {
         refs.fill.style.width = `${(clamp((Date.now() - x.since) / (x.until - x.since), 0, 1) * 100).toFixed(1)}%`;
       }
     }
-    // "Reset" under the last answer depends on what still runs.
-    const act = running.join(",");
+    // The follow-ups under the last answer depend on what still runs and on how old it is.
+    const last = this._thread[this._thread.length - 1];
+    const act = `${running.join(",")}|${last && this._fresh(last) ? 1 : 0}`;
     if (act !== this._actSig) {
       this._actSig = act;
-      const last = this._thread[this._thread.length - 1];
       if (last?.applied && !this._busy) this._renderMessages();
     }
     // The AI budget is a detail: it only shows up when it is nearly used.
@@ -1635,7 +1695,7 @@ class LightCompanionCard extends HTMLElement {
     this._elMeter.hidden = share < METER_FROM;
     if (share >= METER_FROM) {
       this._elMeter.textContent = `${t("aiShort")} ${ai.used}/${ai.limit}`;
-      this._elMeter.className = `meter tip-l ${share >= 1 ? "bad" : "warn"}`;
+      this._elMeter.className = `meter tip-up tip-l ${share >= 1 ? "bad" : "warn"}`;
       this._elMeter.dataset.tip = t("aiBudgetTip");
       this._elMeter.setAttribute("aria-label", `${t("aiBudgetTip")}: ${ai.used}/${ai.limit}`);
     }
@@ -1654,16 +1714,24 @@ class LightCompanionCard extends HTMLElement {
   /* ---- chat ---- */
 
   _push(role, text, isErr = false, extra = {}) {
-    this._thread.push({ role, text, err: isErr, at: performance.now(), ...extra });
+    this._thread.push({ role, text, err: isErr, at: performance.now(), when: Date.now(), ...extra });
     this._renderMessages(role === "user");
   }
 
+  /* Whether the server still knows the conversation a message belongs to. */
+  _fresh(m) { return Date.now() - m.when < CHAT_MEMORY_MS; }
+
   async _newChat() {
     if (this._busy) return;
+    // The button hides itself: a keyboard user carries on in the field.
+    const from = this.shadowRoot.activeElement;
+    const byKeys = (from === this._elNew || from === this._elFsNew) && from.matches(":focus-visible");
+    this._histSig = "";
     this._thread = [];
     this._quick = [];
     this._focus = [];
     this._renderAll();
+    if (byKeys) this._elInput.focus({ preventScroll: true });
     try { await this._hass.callWS({ type: "lightcompanion/reset", area_id: this._hint() }); }
     catch (_e) { /* the chat is cleared locally either way */ }
     await this._loadSuggestions();
@@ -1765,39 +1833,46 @@ class LightCompanionCard extends HTMLElement {
     if (this._quick.length) return h("div", { class: "quick answer" }, this._quick.map((q) => this._chip(q, () => this._send(q))));
     if (last.err) {
       const prev = last.retry && !NO_RETRY.has(last.code) ? [...thread].reverse().find((m) => m.role === "user") : null;
-      return prev ? h("div", { class: "quick soft" }, this._chip(t("retry"), () => this._send(prev.text), "retry")) : null;
+      return prev ? h("div", { class: "quick soft" }, this._chip(t("retry"), () => this._send(prev.text, { remember: prev.remember }), "retry")) : null;
     }
     if (!last.applied || last.kind === "stop") return null;
+    // Only while what the answer started still runs: after a stop there is nothing to refine.
+    const live = (last.areas || []).filter((a) => this._status.engine?.[a]?.active);
+    if (!live.length) return null;
     const chips = [];
     // A tap is a follow-up to this answer, not a wish of its own: it stays out of the suggestions.
-    if (last.kind !== "off") {
+    // Offered while the server still knows the conversation, or "brighter" would mean nothing.
+    if (last.kind !== "off" && this._fresh(last)) {
       for (const [key, glyph] of [["brighter", "sun"], ["dimmer", "moon"], ["warmer", "flame"]]) {
         chips.push(this._chip(t(key), () => this._send(t(key), { remember: false }), glyph));
       }
     }
-    // Back to the lights as they were before: the server kept that state, no AI call needed.
-    const live = (last.areas || []).filter((a) => this._status.engine?.[a]?.active);
-    if (live.length) {
-      const chip = this._chip(t("reset"), () => this._reset(live), "undo");
-      const btn = chip.querySelector("button");
-      btn.dataset.tip = t("resetTip");
-      btn.classList.add("tip-up", "tip-l");
-      chips.push(chip);
-    }
-    return chips.length ? h("div", { class: "quick soft" }, chips) : null;
+    // Back to the lights as they were before Light Companion: the server kept that state, no AI call needed.
+    const chip = this._chip(t("reset"), () => this._reset(live), "undo");
+    const btn = chip.querySelector("button");
+    btn.dataset.tip = t("resetTip");
+    btn.classList.add("tip-up", "tip-l");
+    chips.push(chip);
+    return h("div", { class: "quick soft" }, chips);
   }
 
-  /* Stop what the last answer started: the lights return to their state before it. */
+  /* Stop what runs in the rooms of the last answer: their lights return to the state from
+     before Light Companion touched them. */
   async _reset(areas) {
     if (this._busy) return;
     const t = makeT(this._hass);
     const live = areas.filter((a) => this._status.engine?.[a]?.active);
     if (!live.length) { this._push("bot", t("resetNone")); return; }
+    // Busy like a request: no second tap, no message and no new chat in between.
+    this._busy = true;
+    this._busyAt = performance.now();
+    this._renderMessages(true);
     let failed = null;
     for (const id of live) {
       try { await this._hass.callWS({ type: "lightcompanion/stop", area_id: id }); }
       catch (err) { failed = errorCode(err); }
     }
+    this._busy = false;
     if (failed) this._push("bot", this._errText(failed), true, { code: failed });
     else this._push("bot", t("resetDone"));
   }
@@ -1842,7 +1917,9 @@ class LightCompanionCard extends HTMLElement {
     }
     this._elOrbWrap.classList.toggle("busy", this._busy);
     this._elNew.hidden = this._elFsNew.hidden = !thread.length;
+    const refocus = this._holdFocus(this._elMsgs);
     this._elMsgs.replaceChildren(...nodes);
+    refocus(this._elInput);
     this._elMsgs.scrollTop = end ? this._elMsgs.scrollHeight : top;
     this._pinned = end;
     this._updateComposer();
@@ -1862,10 +1939,13 @@ class LightCompanionCard extends HTMLElement {
     text = String(text || "").trim();
     if (!text || !this._areas.length || this._busy) return;
     const hint = this._hint();
-    this._elInput.value = "";
+    // A tapped chip leaves a half-typed wish in the field alone.
+    if (this._elInput.value.trim() === text) this._elInput.value = "";
+    // Send switches itself off: a keyboard user carries on in the field.
+    if (this.shadowRoot.activeElement === this._elSend) this._elInput.focus({ preventScroll: true });
     this._quick = [];
     this._sugError = false;
-    this._push("user", text);
+    this._push("user", text, false, opts.remember === false ? { remember: false } : {});
     this._busy = true;
     this._busyAt = performance.now();
     this._renderMessages(true);
@@ -2110,7 +2190,8 @@ class LightCompanionCard extends HTMLElement {
             const text = d.stt_output?.text;
             gotText = !!text;
             endAudio();
-            if (text) this._send(text);
+            // Into the field first: while another request runs, the words wait there instead of getting lost.
+            if (text) { this._elInput.value = text; this._updateComposer(); this._send(text); }
             break;
           }
           case "error":
@@ -2177,7 +2258,7 @@ class LightCompanionCard extends HTMLElement {
       h("header", {}, h("h2", { text: t("sTitle") }),
         h("button", { class: "iconbtn", type: "button", "aria-label": t("sClose"), "data-tip": t("sClose"), onclick: () => this._closeSettings() }, icon("close"))),
       body);
-    const backdrop = h("div", { class: "backdrop", onmousedown: (e) => { if (e.target === backdrop) this._closeSettings(); } }, dialog);
+    const backdrop = h("div", { class: "backdrop", onmousedown: (e) => { if (e.target === backdrop) { e.preventDefault(); this._closeSettings(); } } }, dialog);
     this._modalEl = backdrop;
     this._onKey = (e) => {
       if (e.key === "Escape") { e.stopPropagation(); this._closeSettings(); return; }

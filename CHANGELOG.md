@@ -7,7 +7,7 @@ All notable changes to Light Companion are documented in this file.
 ### Added
 - "Now playing" tiles: every room where Light Companion runs shows its colors, pattern, brightness, the track it follows, the time left with a progress bar, and its own stop button. "Stop all" appears when several rooms run
 - An answer shows what it did: color swatches, pattern, brightness, duration and the rooms (chat result and history carry `looks`)
-- One-tap follow-ups under an answer: "A bit brighter", "A bit dimmer", "A bit warmer", and "Reset", which puts the lights back to how they were before without an AI call. They are not learned as suggestions (`lightcompanion/chat` accepts `remember: false`)
+- One-tap follow-ups under an answer: "A bit brighter", "A bit dimmer", "A bit warmer", and "Reset", which puts the lights back to how they were before Light Companion changed them, without an AI call. They show while what the answer started still runs. A follow-up is not learned as a suggestion and refines the wish music follow re-plans from instead of replacing it (`lightcompanion/chat` accepts `remember: false`)
 - "Try again" under a failed request
 - The light count opens the list of lights in focus with color and brightness; a tap on one opens Home Assistant's light dialog
 - A greeting by time of day with your first name, and an icon on every suggestion (suggestions carry the `key` of their phrase)
@@ -21,6 +21,12 @@ All notable changes to Light Companion are documented in this file.
 - Settings are grouped into AI, Lights, Rooms, Music and Display
 - The card is ready sooner: rooms and settings, then chat and suggestions load side by side. A placeholder is shown until then
 - The chat stays at its newest message when the card changes size
+- A full stage (list of lights open, several rooms running) scrolls by itself; the chat always keeps its room
+- Keyboard focus stays in the card when a button removes itself (stop, a follow-up, new chat, send)
+
+### Fixed
+- Words spoken while another request is still running wait in the input instead of getting lost
+- A click beside the settings dialog returns the focus to the gear button
 
 ## [1.5.0] — 2026-12-29
 

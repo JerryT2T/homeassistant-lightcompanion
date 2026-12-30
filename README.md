@@ -48,7 +48,8 @@ or beside it on a wide dashboard. Without a conversation the card is compact and
 
 An answer shows what it did (colors, brightness, duration, rooms). Under it you can tap "A bit
 brighter", "A bit dimmer", "A bit warmer" or "Reset", which puts the lights back to how they were
-before, without an AI call. Arrow up in the empty input brings back your last message.
+before Light Companion changed them, without an AI call. Arrow up in the empty input brings back your
+last message.
 
 - `appearance: theme` follows your Home Assistant theme. `appearance: glass` draws a translucent card
   with a thin line and an amber accent, for dashboards with a picture or a gradient behind the cards.

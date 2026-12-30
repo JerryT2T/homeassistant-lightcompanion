@@ -72,6 +72,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 PLAN_CACHE_SIZE = 100
+# One-tap follow-ups ("a bit brighter") kept with the wish music follow re-plans from.
+MAX_WISH_FOLLOW_UPS = 3
 TEMPO_CLASSES = ("slow", "medium", "fast")
 # Light lists of every room go into the prompt up to this many lights in the home;
 # above it only the rooms in play are listed (the AI can still choose the others).
@@ -141,6 +143,14 @@ def _area_lights(hass: HomeAssistant, area_id: str, settings: Settings) -> list[
     from .lights import async_area_lights
 
     return async_area_lights(hass, area_id, settings)
+
+
+def _refined_wish(wish: str, follow_up: str) -> str:
+    """The wish of a room with a one-tap follow-up added: the wish itself stays first."""
+    if not wish:
+        return follow_up
+    base, *earlier = wish.split("\n")
+    return "\n".join([base, *earlier[1 - MAX_WISH_FOLLOW_UPS :], follow_up])
 
 
 def _area_name(hass: HomeAssistant, area_id: str) -> str:
@@ -469,7 +479,7 @@ class Planner:
             text, language, rooms=area_ids, fixed=not route, conversation=conversation
         )
 
-    async def async_converse(
+    async def async_converse(  # noqa: PLR0913 - keyword-only chat inputs
         self,
         text: str,
         language: str | None,
@@ -477,10 +487,13 @@ class Planner:
         area_id: str | None = None,
         conversation: str | None = None,
         dry_run: bool = False,
+        follow_up: bool = False,
     ) -> ChatResult:
         """Free chat: the AI works out the rooms itself; ``area_id`` is only a hint.
 
         With ``dry_run`` the answer is planned and remembered but no light is touched.
+        A ``follow_up`` ("a bit brighter") refines the wish of its rooms instead of
+        replacing it: music follow keeps re-planning from the wish it belongs to.
         """
         return await self._converse(
             text,
@@ -489,6 +502,7 @@ class Planner:
             fixed=False,
             conversation=conversation,
             dry_run=dry_run,
+            follow_up=follow_up,
         )
 
     def history(self, conversation: str | None) -> list[dict[str, Any]]:
@@ -511,9 +525,16 @@ class Planner:
         fixed: bool,
         conversation: str | None,
         dry_run: bool = False,
+        follow_up: bool = False,
     ) -> ChatResult:
         result, about, did = await self._chat(
-            text, language, rooms=rooms, fixed=fixed, conversation=conversation, dry_run=dry_run
+            text,
+            language,
+            rooms=rooms,
+            fixed=fixed,
+            conversation=conversation,
+            dry_run=dry_run,
+            follow_up=follow_up,
         )
         if result.error is not None:
             outcome = OUTCOME_FAILED
@@ -629,6 +650,7 @@ class Planner:
         fixed: bool,
         conversation: str | None,
         dry_run: bool = False,
+        follow_up: bool = False,
     ) -> tuple[ChatResult, list[str], str]:
         """One chat message -> (result, rooms it was about, what was done)."""
         scene = self._scene(text, rooms, fixed, conversation)
@@ -685,10 +707,10 @@ class Planner:
             did = "; ".join(f"{area}: {plan.summary()}" for area, plan, _ in outcome.plans)
             reply = outcome.reply or head.reply or _msg("done", language)
             return ChatResult(reply, False, head.as_dict(), None, tuple(areas)), areas, did
-        return await self._apply_plans(outcome, text, language)
+        return await self._apply_plans(outcome, text, language, follow_up=follow_up)
 
     async def _apply_plans(
-        self, outcome: _Outcome, text: str, language: str | None
+        self, outcome: _Outcome, text: str, language: str | None, *, follow_up: bool = False
     ) -> tuple[ChatResult, list[str], str]:
         head = outcome.plans[0][1]
         applied: list[str] = []
@@ -699,7 +721,8 @@ class Planner:
             if result.error is not None:
                 failure = failure or result
                 continue
-            self._last_text[area] = text
+            wish = self._last_text.get(area, "")
+            self._last_text[area] = _refined_wish(wish, text) if follow_up else text
             if not result.applied:
                 continue
             applied.append(area)
