@@ -23,6 +23,7 @@ All notable changes to Light Companion are documented in this file.
 - The chat stays at its newest message when the card changes size
 - A full stage (list of lights open, several rooms running) scrolls by itself; the chat always keeps its room
 - Keyboard focus stays in the card when a button removes itself (stop, a follow-up, new chat, send)
+- The room in focus may take two lines; a name that is still cut short shows in full when you point at it
 
 ### Fixed
 - Words spoken while another request is still running wait in the input instead of getting lost

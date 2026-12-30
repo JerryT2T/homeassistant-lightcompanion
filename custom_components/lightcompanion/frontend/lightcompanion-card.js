@@ -414,6 +414,17 @@ function countLightsOn(infos, states, excluded) {
 
 const atEnd = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
 
+/** A label that is cut short ("…") shows its full text as a tip of `host`, and only then.
+    `host` is an ancestor that does not clip: the label itself would cut off its own tip. */
+function tipWhenCut(label, host) {
+  host.classList.add("tip-in");
+  host.addEventListener("mouseenter", () => {
+    const cut = label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 1;
+    if (cut) host.dataset.tip = label.textContent;
+    else delete host.dataset.tip;
+  });
+}
+
 function errorCode(err) {
   if (!err) return "generic";
   return err.code || err.error?.code || "generic";
@@ -557,6 +568,8 @@ button:disabled { cursor: default; }
   [data-tip].tip-c::after { right: auto; left: 50%; transform: translateX(-50%); }
   [data-tip].tip-l::after { right: auto; left: 0; }
   [data-tip].tip-side::after { top: 50%; right: calc(100% + 6px); transform: translateY(-50%); }
+  /* the full text of a cut label, over the label itself: the stage clips what leaves it */
+  [data-tip].tip-in::after { top: 0; left: 0; right: auto; width: max-content; max-width: 100%; white-space: normal; line-height: 1.3; overflow-wrap: anywhere; }
   [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: .5s; }
 }
 
@@ -598,9 +611,11 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes drift { to { background-position: 100% 100%; } }
 .info { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.where { max-width: 100%; font-size: 17px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 21px; }
+.wherebox { min-width: 0; max-width: 100%; }
+.where { font-size: 17px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; overflow: hidden; overflow-wrap: anywhere; min-height: 21px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .lampsbtn { max-width: 100%; min-height: 44px; margin: 0 0 -8px -8px; padding: 3px 8px 6px; border: 0; background: none; border-radius: 12px; text-align: left;
-  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 6px; transition: background .15s; }
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 6px; transition: background .15s ease; }
 .lampsbtn:disabled { cursor: default; }
 @media (hover: hover) { .lampsbtn:not(:disabled):hover { background: var(--lc-hover); } }
 .lampsbtn:not(:disabled):active { background: var(--lc-press); }
@@ -633,16 +648,17 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 /* what runs right now: one tile per room, like a track that plays */
 .now { position: relative; z-index: 1; flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .now:empty { display: none; }
-.tile { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 6px 8px 8px; border-radius: 16px; overflow: hidden;
+.tile { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 6px 8px 8px; border-radius: 16px;
   background: var(--lc-field); border: 1px solid var(--lc-line); animation: rise .25s ease both; }
-.tile .sw { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: var(--lc-muted); background-size: 220% 220%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+.tile .sw { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--lc-muted); background-size: 220% 220%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
 .tile .sw.live { animation: drift 5s ease-in-out infinite alternate; }
 .tile .sw.dark { background: var(--lc-hover); box-shadow: inset 0 0 0 1px var(--lc-line); }
 .tile .sw svg { width: 18px; height: 18px; }
 .tile .tx { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .tile .t1 { font-size: 14px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile .t2 { font-size: 13px; line-height: 1.35; color: var(--lc-muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
-.tile .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--lc-line); }
+/* inside the rounded corners, so the tile need not clip (a tip may leave it) */
+.tile .bar { position: absolute; left: 16px; right: 16px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; overflow: hidden; background: var(--lc-line); }
 .tile .bar i { display: block; height: 100%; width: 0; background: var(--lc-accent); border-radius: 0 3px 3px 0; transition: width 1s linear; }
 .now .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; font-size: 13px; color: var(--lc-muted); }
 .now .foot:empty { display: none; }
@@ -665,7 +681,7 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 .bubble.err { display: flex; align-items: flex-start; gap: 10px; background: var(--lc-error-fill); box-shadow: inset 0 0 0 1px var(--lc-error-line); }
 .bubble.err > svg { width: 18px; height: 18px; margin-top: 2px; color: var(--lc-error-ink); }
 .bubble.err > span { min-width: 0; }
-.did { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--lc-line); font-size: 12.5px; line-height: 1.3; color: var(--lc-muted); white-space: normal; }
+.did { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--lc-line); font-size: 13px; line-height: 1.3; color: var(--lc-muted); white-space: normal; }
 .did + .did { margin-top: 6px; padding-top: 0; border-top: 0; }
 .did .sws { display: inline-flex; gap: 3px; margin-right: 2px; }
 .did .sws i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 0 0 1px rgba(0,0,0,.12); }
@@ -676,8 +692,8 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 .typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--lc-muted); animation: blink 1.2s infinite both; }
 .typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
-.skel { display: flex; flex-direction: column; gap: 9px; padding: 4px 2px 6px; }
-.skel i { display: block; height: 13px; width: 62%; border-radius: 7px; background: var(--lc-bubble); animation: glow 1.1s ease-in-out infinite alternate; }
+.skel { display: flex; flex-direction: column; gap: 8px; padding: 4px 2px 6px; }
+.skel i { display: block; height: 13px; width: 62%; border-radius: 8px; background: var(--lc-bubble); animation: glow 1.1s ease-in-out infinite alternate; }
 .skel i:first-child { width: 44%; height: 20px; }
 .skel i:last-child { width: 36%; height: 38px; margin-top: 6px; border-radius: var(--lc-pill); }
 @keyframes glow { to { opacity: .4; } }
@@ -689,7 +705,7 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 .sugs { margin-top: 10px; }
 .quick { align-self: flex-start; margin-top: 4px; }
 .chip { display: inline-flex; max-width: 100%; border-radius: var(--lc-pill); background: var(--lc-bubble); box-shadow: inset 0 0 0 1px var(--lc-line); }
-.chip button { border: 0; background: none; border-radius: var(--lc-pill); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; transition: background .15s; }
+.chip button { border: 0; background: none; border-radius: var(--lc-pill); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; transition: background .15s ease; }
 @media (hover: hover) { .chip button:hover:not(:disabled) { background: var(--lc-hover); } }
 .chip button:active:not(:disabled) { background: var(--lc-press); }
 .chip .sug { min-width: 44px; padding: 4px 16px 4px 13px; gap: 8px; font-size: 14px; line-height: 1.25; text-align: left; overflow-wrap: anywhere; }
@@ -722,7 +738,6 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
   .composer { padding-left: 8px; padding-right: 8px; }
   .field input { padding: 0 4px; }
   .field input::placeholder { font-size: 15px; }
-  .where { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 }
 .cbtn { position: relative; width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--lc-muted); display: grid; place-items: center; padding: 0;
   transition: background .15s ease, color .15s ease, transform .1s ease; }
@@ -751,6 +766,7 @@ ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto;
 ha-card.kb { --lc-orb: 36px; }
 ha-card.kb .side { padding: 8px 12px; gap: 6px; }
 ha-card.kb .chat { min-height: 150px; }
+ha-card.kb .where { -webkit-line-clamp: 1; line-clamp: 1; }
 ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .lamps, ha-card.kb .now { display: none; }
 
 /* wide: the stage as a column left of the chat; still only as high as the content */
@@ -761,8 +777,7 @@ ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .lamps, ha-card.kb .now { displa
   .halo { left: -15%; top: -120px; width: 130%; height: 340px; }
   .head { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 10px; }
   .info { align-items: center; max-width: 100%; }
-  .where { font-size: 18px; white-space: normal; text-align: center; overflow-wrap: break-word; padding: 0 4px;
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+  .where { font-size: 18px; text-align: center; overflow-wrap: break-word; padding: 0 4px; -webkit-line-clamp: 3; line-clamp: 3; }
   .lampsbtn { margin: 2px 0 -4px; align-items: center; }
   .dots { flex-wrap: wrap; justify-content: center; }
   .meter { margin-top: 12px; }
@@ -826,13 +841,13 @@ ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .lamps, ha-card.kb .now { displa
 .sec > h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--lc-muted); }
 .sec > h3 svg { width: 16px; height: 16px; color: var(--lc-accent-ink); }
 .group { display: flex; flex-direction: column; gap: 14px; }
-.field-row { display: flex; flex-direction: column; gap: 5px; }
+.field-row { display: flex; flex-direction: column; gap: 6px; }
 .field-row > label, .field-row > .lbl { font-size: 14px; font-weight: 500; }
 .field-row input[type=text], .field-row input[type=password], .field-row select, .dialog textarea { width: 100%; padding: 0 12px; border-radius: 12px; border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; }
 .field-row input[type=text], .field-row input[type=password], .field-row select { min-height: 44px; }
 .field-row option { background: var(--lc-sheet); color: var(--lc-text); }
-.field-row .help { font-size: 12.5px; line-height: 1.4; color: var(--lc-muted); }
-.field-row .warn { font-size: 12.5px; line-height: 1.4; color: var(--lc-accent-ink); }
+.field-row .help { font-size: 13px; line-height: 1.4; color: var(--lc-muted); }
+.field-row .warn { font-size: 13px; line-height: 1.4; color: var(--lc-accent-ink); }
 .row { display: flex; align-items: center; gap: 10px; }
 .row input[type=range] { flex: 1; min-height: 44px; accent-color: var(--lc-accent); }
 .row output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
@@ -1210,7 +1225,9 @@ class LightCompanionCard extends HTMLElement {
       h("span", { class: "line" }, this._elCount, icon("chevron")), this._elDots);
     this._elLampsBtn.querySelector("svg").setAttribute("class", "chev");
     this._elMeter = h("div", { class: "meter tip-up tip-l", hidden: true });
-    const info = h("div", { class: "info" }, this._elWhere, this._elLampsBtn, this._elMeter);
+    const whereBox = h("div", { class: "wherebox" }, this._elWhere);
+    tipWhenCut(this._elWhere, whereBox);
+    const info = h("div", { class: "info" }, whereBox, this._elLampsBtn, this._elMeter);
     this._elNew = h("button", { class: "iconbtn newchat tip-side", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
     this._elGear = h("button", { class: "iconbtn gear-btn tip-side", type: "button", hidden: true, onclick: () => this._openSettings() }, icon("gear"));
     const tools = h("div", { class: "tools" }, this._elNew, this._elGear);
@@ -1655,7 +1672,10 @@ class LightCompanionCard extends HTMLElement {
         // The tip opens inside the tile: the stage clips what leaves it.
         const stop = h("button", { class: "iconbtn stop tip-side", type: "button", "aria-label": `${t("stop")}: ${x.name}`, "data-tip": t("stop"), onclick: () => this._stop(x.area) }, icon("stop"));
         this._tiles.set(x.area, { what, more, left, fill });
-        return h("div", { class: "tile" }, sw, h("div", { class: "tx" }, h("div", { class: "t1", text: x.name }), h("div", { class: "t2" }, what, more, left)), stop,
+        const name = h("div", { class: "t1", text: x.name });
+        const tx = h("div", { class: "tx" }, name, h("div", { class: "t2" }, what, more, left));
+        tipWhenCut(name, tx);
+        return h("div", { class: "tile" }, sw, tx, stop,
           Number.isNaN(x.until) ? null : h("div", { class: "bar", "aria-hidden": "true" }, fill));
       });
       if (running.length > 1) {
