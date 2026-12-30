@@ -1,9 +1,15 @@
 name: Release
 
+# Publishes the GitHub Release that HACS reads, for a bare vX.Y.Z tag.
+#
+# A tag pushed from a computer starts it through `push`. A tag set by
+# promote-tag.yml starts nothing by itself (GITHUB_TOKEN), so that workflow
+# starts this one by hand on the tag: `workflow_dispatch` must stay.
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -22,6 +28,10 @@ jobs:
       - name: Check tag matches manifest
         id: version
         run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) ;;
+            *) echo "::error::Run this on a vX.Y.Z tag, not on $GITHUB_REF"; exit 1 ;;
+          esac
           version="${GITHUB_REF#refs/tags/v}"
           manifest=$(python -c "import json;print(json.load(open('custom_components/lightcompanion/manifest.json'))['version'])")
           [ "$version" = "$manifest" ] || { echo "Tag $version != manifest $manifest"; exit 1; }
@@ -29,6 +39,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: "v${{ steps.version.outputs.version }}"
           name: "v${{ steps.version.outputs.version }}"
           generate_release_notes: true
           body: |

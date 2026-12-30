@@ -591,3 +591,24 @@ Supersedes the room selection of 1.2 and the "unknown target → error" rule abo
   focus on the control with the same label (`_holdFocus`). A card
   talking to a backend before 1.6 retries a chat without `remember` when the
   schema refuses it, and shows only the room names under an answer.
+
+## Addendum F — release tags by CI (1.6.1)
+
+Channels are tags on one commit: `alpha/vX.Y.Z` → `beta/vX.Y.Z` →
+`stable/vX.Y.Z` plus the bare `vX.Y.Z`. HACS reads the GitHub Release of the
+bare tag.
+
+| Step | Workflow | Started by |
+|---|---|---|
+| `alpha/vX.Y.Z` on the commit that set the version | `tag-on-version.yml` | every push to `main`; does nothing while the tag exists |
+| beta, stable and the bare tag on the same commit | `promote-tag.yml` ("Promote tag") | by hand: version, from, to |
+| GitHub Release for `vX.Y.Z` | `release.yml` | a pushed `v*` tag, or `promote-tag.yml` on the tag it set |
+
+- The version comes from `custom_components/lightcompanion/manifest.json`
+  (`VERSION_FILE` in `tag-on-version.yml`).
+- A tag set with `GITHUB_TOKEN` starts no other workflow. `promote-tag.yml`
+  therefore starts `release.yml` itself, which needs `workflow_dispatch` in
+  `release.yml` at the tagged commit and on `main`. Without it the promotion
+  stops before it sets a tag. Versions up to 1.6.0 predate this and are
+  promoted from a computer.
+- No tag is ever moved; a repeated run only fills in what is missing.
