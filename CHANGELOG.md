@@ -2,6 +2,13 @@
 
 All notable changes to Light Companion are documented in this file.
 
+## [1.6.1] — 2026-12-30
+
+### Changed
+- Release tags are set by GitHub Actions: `alpha/vX.Y.Z` when the version on `main` changes (`tag-on-version.yml`); the "Promote tag" workflow (`promote-tag.yml`) re-tags the same commit as beta, stable and the bare `vX.Y.Z`
+- `release.yml` can also be started by hand on a `v*` tag, so a tag set by a workflow still publishes the GitHub Release that HACS reads
+- No change to the integration itself
+
 ## [1.6.0] — 2026-12-30
 
 ### Added

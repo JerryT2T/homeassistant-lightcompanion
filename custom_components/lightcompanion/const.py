@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.const import Platform
 
 DOMAIN = "lightcompanion"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 PLATFORMS = [Platform.CONVERSATION, Platform.SWITCH]
 FRONTEND_URL_BASE = "/lightcompanion_static"
 CARD_JS = "lightcompanion-card.js"
