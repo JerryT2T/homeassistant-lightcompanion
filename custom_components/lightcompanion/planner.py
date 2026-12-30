@@ -313,6 +313,7 @@ class ChatResult:
     areas: tuple[str, ...] = ()
     suggestions: tuple[str, ...] = ()
     label: str = ""  # a few words naming what was done (for quick suggestions)
+    looks: tuple[dict[str, Any], ...] = ()  # per applied room: colors, brightness, pattern
 
 
 @dataclass(slots=True)
@@ -530,6 +531,7 @@ class Planner:
             did=did,
             outcome=outcome,
             suggestions=result.suggestions,
+            looks=result.looks,
         )
         return result
 
@@ -721,7 +723,13 @@ class Planner:
             did = "; ".join(f"{area}: {plan.summary()}" for area, plan in done)
         reply = outcome.reply or head.reply or _msg("done", language)
         result = ChatResult(
-            reply, bool(applied), head.as_dict(), None, tuple(applied), label=outcome.label
+            reply,
+            bool(applied),
+            head.as_dict(),
+            None,
+            tuple(applied),
+            label=outcome.label,
+            looks=tuple({"area": area, **plan.look()} for area, plan in done),
         )
         return result, applied or outcome.rooms, did
 

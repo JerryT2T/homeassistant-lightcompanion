@@ -188,6 +188,7 @@ def _conversation_key(connection: websocket_api.ActiveConnection, msg: dict[str,
         vol.Optional("language"): str,
         vol.Optional("conversation_id"): _CONVERSATION_ID,
         vol.Optional("dry_run"): bool,
+        vol.Optional("remember"): bool,
     }
 )
 @websocket_api.async_response
@@ -199,7 +200,8 @@ async def ws_chat(
     The AI works out the rooms from the text, the conversation and the state of
     the home. ``area_id`` is only a hint: the room of the card the chat runs in.
     ``area_ids`` (cards before 1.3) is taken as the default rooms. ``dry_run``
-    plans and answers without touching a light.
+    plans and answers without touching a light. ``remember: false`` keeps the
+    text out of the quick suggestions (one-tap follow-ups such as "brighter").
     """
     entry = _entry(hass)
     if entry is None:
@@ -235,7 +237,7 @@ async def ws_chat(
         connection.send_error(msg["id"], "chat_failed", "Chat failed, see the log")
         return
     connection.send_result(msg["id"], asdict(result))
-    if not msg.get("dry_run"):
+    if not msg.get("dry_run") and msg.get("remember", True):
         try:
             await _remember_favorite(hass, connection, msg["text"], result)
         except Exception:

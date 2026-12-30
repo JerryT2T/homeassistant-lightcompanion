@@ -375,6 +375,29 @@ def test_summary_describes_the_plan():
     assert white.summary() == "apply static 2700 K 60 %"
 
 
+def test_look_is_what_a_card_draws_under_the_answer():
+    plan = check(base(brightness_pct=40, duration_min=30, follow_music=True))
+    assert plan.look() == {
+        "action": "apply",
+        "duration_min": 30,
+        "palette": [[255, 0, 0]],
+        "color_temp_kelvin": None,
+        "brightness_pct": 40,
+        "pattern": "pulse",
+        "follow_music": True,
+    }
+    white = check({"action": "apply", "color_temp_kelvin": 2700}).look()
+    assert white["palette"] == [] and white["color_temp_kelvin"] == 2700
+    many = check(base(palette=[[30 * i, 0, 255 - 30 * i] for i in range(8)]))
+    assert len(many.palette) == 8 and len(many.look()["palette"]) == plan_mod.MAX_LOOK_COLORS
+    # Nothing to draw for "off" and "stop": only the action and how long it holds.
+    assert check({"action": "off", "duration_min": 20}).look() == {
+        "action": "off",
+        "duration_min": 20,
+    }
+    assert check({"action": "stop"}).look() == {"action": "stop", "duration_min": None}
+
+
 # --- tolerant repair ---
 
 repair = plan_mod.repair_raw_plan

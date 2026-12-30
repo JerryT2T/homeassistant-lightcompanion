@@ -25,7 +25,7 @@ class LightCompanionPanel extends HTMLElement {
         background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, var(--text-primary-color, #fff)); }
       h1 { font-size: 20px; font-weight: 400; margin: 0; }
       main { flex: 1; min-height: 0; padding: 16px; display: flex; flex-direction: column; align-items: center; }
-      lightcompanion-card { width: 100%; max-width: 760px; flex: 1; min-height: 0; }
+      lightcompanion-card { width: 100%; max-width: 1080px; flex: 1; min-height: 0; }
       :host([narrow]) main { padding: 8px; }
     `;
 

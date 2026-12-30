@@ -9,11 +9,12 @@
   Serve the repo root (python -m http.server 8123) and open
   /tests/harness/card-harness.html?state=chat&appearance=glass&theme=grey
 
-  state=idle|chat|long|error     no conversation, short one, 40 messages, an error reply (also 46/50 AI calls)
+  state=idle|chat|long|error|ask no conversation, short one, 40 messages, an error reply (also 46/50 AI calls),
+                                 a question of the AI with answers to tap
   appearance=theme|glass         card option
   fullscreen=auto|always|never   card option
   theme=dark|light|grey          grey = the greys of the "home_dark" theme
-  lang=de|en  effect=1 (a running effect)  admin=0 (read-only settings)
+  lang=de|en  effect=1 (a running effect; 2 = three rooms, one follows music)  admin=0 (read-only settings)
 
   Every WebSocket call is logged in window.harness.calls; window.harness.card is the card.
 -->
@@ -46,7 +47,7 @@
 <script type="module">
 const q = new URLSearchParams(location.search);
 const pick = (key, allowed) => (allowed.includes(q.get(key)) ? q.get(key) : allowed[0]);
-const state = pick("state", ["idle", "chat", "long", "error"]);
+const state = pick("state", ["idle", "chat", "long", "error", "ask"]);
 const appearance = pick("appearance", ["theme", "glass"]);
 const fullscreen = pick("fullscreen", ["auto", "always", "never"]);
 const theme = pick("theme", ["dark", "light", "grey"]);
@@ -84,23 +85,37 @@ states["media_player.living"] = { entity_id: "media_player.living", state: "play
 
 let suggestions = [
   { text: "Gemütlicher warmer Abend", kind: "favorite" },
-  { text: "Helles Licht zum Kochen", kind: "favorite" },
-  { text: "Disco passend zur Musik, aber dunkle Farben", kind: "context" },
-  { text: "Helles Licht für 30 Minuten", kind: "context" },
-  { text: "Überall Licht aus", kind: "context" },
+  { text: "Disco zur Musik, dunkle Farben", kind: "context", key: "party" },
+  { text: "Helles Licht für 30 Minuten", kind: "context", key: "bright" },
+  { text: "Überall Licht aus", kind: "context", key: "all_off" },
 ];
-const turn = (user, reply, outcome = "applied") => ({ user, reply, outcome, rooms: outcome === "applied" ? ["living"] : [] });
+const COZY = { action: "apply", palette: [[255, 147, 41], [255, 96, 60], [214, 70, 120]], color_temp_kelvin: null, brightness_pct: 45, pattern: "breathe", follow_music: false, duration_min: 30 };
+const WARM = { action: "apply", palette: [], color_temp_kelvin: 2700, brightness_pct: 80, pattern: "static", follow_music: false, duration_min: null };
+const turn = (user, reply, outcome = "applied", extra = {}) => ({ user, reply, outcome, rooms: outcome === "applied" ? ["living"] : [],
+  looks: outcome === "applied" ? [{ area: "living", ...COZY }] : [], ...extra });
 let turns = {
   idle: [],
-  chat: [turn("Mach es im Wohnbereich gemütlich", "Der Wohnbereich leuchtet jetzt warm und gedimmt.")],
+  chat: [
+    turn("Mach es im Wohnbereich gemütlich", "Der Wohnbereich leuchtet jetzt warm und gedimmt, für eine halbe Stunde."),
+    turn("Und in Küche und Schlafzimmer warmes Licht", "Küche und Schlafzimmer leuchten jetzt warmweiß.", "applied",
+      { rooms: ["kitchen", "bedroom"], looks: [{ area: "kitchen", ...WARM }, { area: "bedroom", ...WARM }] }),
+  ],
   long: Array.from({ length: 20 }, (_, i) => turn(`Wunsch ${i + 1}: etwas wärmer, bitte`, `Antwort ${i + 1}: Der Wohnbereich ist jetzt etwas wärmer und ein wenig dunkler als vorher.`)),
   error: [turn("Mach das Ding da an", "Daraus konnte ich keinen sicheren Lichtplan machen. Es wurde nichts geändert.", "failed")],
+  ask: [turn("Mach Party", "Gern! Wo soll die Party steigen?", "asked", { suggestions: ["Wohnbereich", "Überall", "Nur Küche"] })],
 }[state];
 
 const settings = { llm_provider: "ai_task", ai_calls_per_hour: 50, light_rate: 4, allow_strobe: false, excluded_lights: [], exclude_keywords: ["aquarium"], player_overrides: {}, default_area: null, show_panel: false, special_lights: {}, room_notes: {}, has_api_key: false };
-let engine = q.get("effect") ? { living: { active: true, pattern: "breathe", source: "chat", until: new Date(Date.now() + 25 * 60000).toISOString() } } : {};
+const run = (look, source = "chat", minutes = null) => ({ active: true, action: look.action, pattern: look.pattern, palette: look.palette,
+  color_temp_kelvin: look.color_temp_kelvin, brightness_pct: look.brightness_pct, source, party: false,
+  since: new Date(Date.now() - 5 * 60000).toISOString(), until: minutes ? new Date(Date.now() + minutes * 60000).toISOString() : null });
+const DISCO = { action: "apply", palette: [[90, 40, 200], [200, 30, 120], [20, 90, 200], [120, 20, 160]], color_temp_kelvin: null, brightness_pct: 60, pattern: "color_cycle" };
+const effect = Number(q.get("effect")) || (state === "chat" ? 1 : 0);
+let engine = effect ? { living: run(COZY, "chat", 25) } : {};
+if (effect >= 2) Object.assign(engine, { kitchen: run(WARM), bedroom: run(DISCO, "music") });
 let emit = () => {};
-const push = () => emit({ engine, planner: { ai: { used: state === "error" ? 46 : 7, limit: 50 }, follow: {} } });
+const push = () => emit({ engine, planner: { ai: { used: state === "error" ? 46 : 7, limit: 50 },
+  follow: effect >= 2 && engine.bedroom ? { bedroom: { track: { title: "Midnight City" } } } : {} } });
 const calls = [];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -112,7 +127,7 @@ async function callWS(msg) {
     case "lightcompanion/settings/get": return { settings, is_admin: q.get("admin") !== "0", providers: ["ai_task", "conversation", "openai", "anthropic", "google"],
       light_candidates: areas.flatMap((a) => a.lights.map((l) => ({ entity_id: l.entity_id, name: l.name, area: a.name }))) };
     case "lightcompanion/settings/set": Object.assign(settings, msg.options); return {};
-    case "lightcompanion/history": return { turns, areas: turns.length && state !== "error" ? ["living"] : [] };
+    case "lightcompanion/history": return { turns, areas: turns.length && !["error", "ask"].includes(state) ? turns[turns.length - 1].rooms : [] };
     case "lightcompanion/reset": turns = []; return {};
     case "lightcompanion/suggestions": return { suggestions };
     case "lightcompanion/suggestions/forget": {
@@ -122,15 +137,18 @@ async function callWS(msg) {
     }
     case "lightcompanion/chat":
       if (state === "error") return { error: "invalid_plan", reply: "Daraus konnte ich keinen sicheren Lichtplan machen. Es wurde nichts geändert." };
-      return { reply: `Testantwort auf „${msg.text}“. Es wurde kein Licht geschaltet.`, areas: ["living"], applied: true, suggestions: [] };
-    case "lightcompanion/stop": engine = {}; push(); return {};
+      engine = { ...engine, living: run(COZY, "chat", 30) };
+      push();
+      return { reply: `Testantwort auf „${msg.text}“. Es wurde kein Licht geschaltet.`, areas: ["living"], applied: true, suggestions: [],
+        plan: { action: "apply" }, looks: [{ area: "living", ...COZY }] };
+    case "lightcompanion/stop": engine = Object.fromEntries(Object.entries(engine).filter(([area]) => area !== msg.area_id)); push(); return {};
     case "assist_pipeline/pipeline/list": return { pipelines: [], preferred_pipeline: null };
     default: throw { code: "unknown_command", message: `harness: ${msg.type}` };
   }
 }
 
 const hass = {
-  states, callWS, language: lang, locale: { language: lang }, user: { is_admin: true }, entities: {}, themes: {},
+  states, callWS, language: lang, locale: { language: lang }, user: { is_admin: true, name: "Alex Beispiel" }, entities: {}, themes: {},
   connection: { subscribeMessage: async (cb, msg) => { calls.push(msg); emit = cb; setTimeout(push, 20); return () => { emit = () => {}; }; } },
 };
 

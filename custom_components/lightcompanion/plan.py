@@ -23,6 +23,7 @@ ACTIONS = ("apply", "off", "stop", "none")
 PATTERNS = ("static", "breathe", "pulse", "wave", "color_cycle", "sparkle", "strobe")
 TEMPOS = ("slow", "medium", "fast")
 MAX_PALETTE = 8
+MAX_LOOK_COLORS = 5  # swatches a card draws for one answer
 MIN_KELVIN = 1000
 MAX_KELVIN = 10000
 MAX_REPLY = 600
@@ -169,6 +170,19 @@ class LightPlan:
             "off_targets": list(self.off_targets),
             "duration_min": self.duration_min,
         }
+
+    def look(self) -> dict[str, Any]:
+        """What a card shows next to the answer: colors, brightness, pattern, duration."""
+        look: dict[str, Any] = {"action": self.action, "duration_min": self.duration_min}
+        if self.action == "apply":
+            look.update(
+                palette=[list(c) for c in self.palette[:MAX_LOOK_COLORS]],
+                color_temp_kelvin=self.color_temp_kelvin,
+                brightness_pct=self.brightness_pct,
+                pattern=self.pattern,
+                follow_music=self.follow_music,
+            )
+        return look
 
     def summary(self) -> str:
         """Compact one-line description (chat memory, prompts, logs)."""

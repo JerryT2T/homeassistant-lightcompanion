@@ -146,6 +146,27 @@ async def test_chat_stores_only_repeatable_commands(
     assert labels == ["Bad 20 % rot", "Wohnzimmer gemütlich"]
 
 
+async def test_chat_follow_up_stays_out_of_the_suggestions(
+    hass: HomeAssistant, entry, mock_runtime
+) -> None:
+    await _loaded(hass, entry, mock_runtime)
+    mock_runtime.planner.async_converse = AsyncMock(return_value=_Result(label="Heller"))
+    conn = _conn()
+    ws.ws_chat(hass, conn, {"id": 1, "text": "Etwas heller", "remember": False})
+    await hass.async_block_till_done()
+    assert conn.send_result.call_args.args[1]["reply"] == "ok"
+    assert (await ws._favorites(hass)).as_data()["users"].get("u1", []) == []
+
+    ws.ws_chat(hass, _conn(), {"id": 2, "text": "Etwas heller", "remember": True})
+    await hass.async_block_till_done()
+    assert [i["label"] for i in (await ws._favorites(hass)).as_data()["users"]["u1"]] == [
+        "Etwas heller"
+    ]
+    schema = ws.ws_chat._ws_schema
+    with pytest.raises(vol.Invalid):
+        schema({"id": 3, "type": "lightcompanion/chat", "text": "x", "remember": "no"})
+
+
 async def test_suggestions_forget(hass: HomeAssistant) -> None:
     book = await ws._favorites(hass)
     book.record("u1", "Kino an", 20)

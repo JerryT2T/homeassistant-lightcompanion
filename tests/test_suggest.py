@@ -69,6 +69,14 @@ def test_build_puts_favorites_first_and_dedupes() -> None:
     assert len({i.text.casefold() for i in items}) == 4
 
 
+def test_context_suggestions_name_their_phrase_for_the_icon() -> None:
+    items = build_suggestions(Situation(hour=23, dark=True, lights_on=2), ["Leselicht"], "de")
+    favorite, *context = (i.as_dict() for i in items)
+    assert favorite == {"text": "Leselicht", "kind": "favorite"}
+    assert context and all(c["kind"] == "context" for c in context)
+    assert all(suggest.PHRASES["de"][c["key"]] == c["text"] for c in context)
+
+
 def test_build_english() -> None:
     items = build_suggestions(Situation(hour=7, dark=False), [], "en")
     assert items[0].text == "Soft morning light"

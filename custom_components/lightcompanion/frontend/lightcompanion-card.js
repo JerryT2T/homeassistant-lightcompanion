@@ -5,12 +5,17 @@ const EDITOR_TAG = "lightcompanion-card-editor";
 const DESKTOP_QUERY = "(min-width: 870px) and (hover: hover) and (pointer: fine)";
 const MAX_DOTS = 36; // per-light dots are hidden when the view covers more lights
 const MAX_STATUS_ROOMS = 3;
-const MAX_SUGGESTIONS = 3;
+const MAX_SUGGESTIONS = 4; // a narrow card shows three of them
+const MAX_SWATCHES = 5; // colors drawn for one look
+const MAX_NAME = 16; // a longer first name does not fit the greeting
+const RISE_MS = 220; // how long a new message takes to slide in (the "rise" animation)
 const METER_FROM = 0.8; // the AI budget is only worth showing when it runs out
 const PHONE_QUERY = "(pointer: coarse) and (max-width: 699.98px)";
 const APPEARANCES = ["theme", "glass"];
 const FULLSCREEN_MODES = ["auto", "always", "never"];
 const KEYBOARD_MIN = 120; // px the visual viewport loses when an on-screen keyboard opens
+const NO_RETRY = new Set(["rate_limited", "not_configured", "not_loaded", "no_lights", "unknown_area"]); // sending again changes nothing
+const FALLBACK_KEYS = ["cozy", "bright", "party", "all_off"]; // icons of the built-in suggestions
 
 /* ------------------------------------------------------------------ i18n */
 
@@ -21,21 +26,35 @@ const STRINGS = {
     newChat: "New chat",
     wholeHome: "Whole home",
     left: "{n} min left",
+    leftH: "{n} h left",
     lightsOff: "Lights off",
+    stopped: "Effect stopped",
+    stopAll: "Stop all",
+    more: "+{n} more",
+    lamps: "Lights",
+    lampOn: "On",
+    lampOff: "Off",
+    lampGone: "Unavailable",
+    helloMorning: "Good morning",
+    helloDay: "Hello",
+    helloEvening: "Good evening",
+    retry: "Try again",
+    brighter: "A bit brighter",
+    dimmer: "A bit dimmer",
+    warmer: "A bit warmer",
+    reset: "Reset",
+    resetTip: "Back to how the lights were before",
+    resetDone: "Done — the lights are back to how they were before.",
+    resetNone: "Nothing from Light Companion is running there any more.",
     send: "Send",
     mic: "Voice input",
     micStop: "Stop listening",
     stop: "Stop effect",
     settings: "Settings",
-    rooms: "Rooms",
     listening: "Listening…",
     noSpeech: "Voice input is not available in this browser.",
     noCatch: "I did not catch that, please try again.",
-    idle: "No effect running",
-    running: "Running",
-    sourceChat: "Chat",
     sourceMusic: "Music",
-    aiBudget: "AI calls",
     aiShort: "AI",
     aiBudgetTip: "AI calls this hour",
     favTip: "You use this often",
@@ -45,7 +64,7 @@ const STRINGS = {
     rateLimitedNote: "AI limit reached — the current effect keeps running",
     notLoaded: "Light Companion is not loaded. Check Settings → Devices & services → Light Companion.",
     noAreas: "No room with lights found.",
-    emptyHint: "Tell me what you want and where.",
+    emptyHint: "Tell me what the light should do, and where.",
     thinking: "Thinking",
     lightsOnOne: "1 light on",
     lightsOnMany: "{n} lights on",
@@ -74,6 +93,11 @@ const STRINGS = {
     "p.sparkle": "Sparkle",
     "p.strobe": "Strobe",
     sTitle: "Light Companion settings",
+    secAi: "AI",
+    secLights: "Lights",
+    secRooms: "Rooms",
+    secMusic: "Music",
+    secDisplay: "Display",
     sClose: "Close",
     sSave: "Save",
     sCancel: "Cancel",
@@ -134,21 +158,35 @@ const STRINGS = {
     newChat: "Neuer Chat",
     wholeHome: "Ganzes Zuhause",
     left: "noch {n} min",
+    leftH: "noch {n} h",
     lightsOff: "Licht aus",
+    stopped: "Effekt gestoppt",
+    stopAll: "Alle stoppen",
+    more: "+{n} weitere",
+    lamps: "Lichter",
+    lampOn: "An",
+    lampOff: "Aus",
+    lampGone: "Nicht erreichbar",
+    helloMorning: "Guten Morgen",
+    helloDay: "Hallo",
+    helloEvening: "Guten Abend",
+    retry: "Erneut versuchen",
+    brighter: "Etwas heller",
+    dimmer: "Etwas dunkler",
+    warmer: "Etwas wärmer",
+    reset: "Zurücksetzen",
+    resetTip: "Lichter wieder wie vorher",
+    resetDone: "Erledigt — die Lichter sind wieder wie vorher.",
+    resetNone: "Dort läuft nichts mehr von Light Companion.",
     send: "Senden",
     mic: "Spracheingabe",
     micStop: "Aufnahme beenden",
     stop: "Effekt stoppen",
     settings: "Einstellungen",
-    rooms: "Räume",
     listening: "Ich höre zu…",
     noSpeech: "Spracheingabe ist in diesem Browser nicht verfügbar.",
     noCatch: "Das habe ich nicht verstanden, bitte noch einmal.",
-    idle: "Kein Effekt aktiv",
-    running: "Läuft",
-    sourceChat: "Chat",
     sourceMusic: "Musik",
-    aiBudget: "KI-Aufrufe",
     aiShort: "KI",
     aiBudgetTip: "KI-Aufrufe in dieser Stunde",
     favTip: "Nutzt du oft",
@@ -158,7 +196,7 @@ const STRINGS = {
     rateLimitedNote: "KI-Limit erreicht — der aktuelle Effekt läuft weiter",
     notLoaded: "Light Companion ist nicht geladen. Prüfe Einstellungen → Geräte & Dienste → Light Companion.",
     noAreas: "Kein Raum mit Lichtern gefunden.",
-    emptyHint: "Sag mir, was du möchtest und wo.",
+    emptyHint: "Sag mir, was das Licht tun soll und wo.",
     thinking: "Denke nach",
     lightsOnOne: "1 Licht an",
     lightsOnMany: "{n} Lichter an",
@@ -187,6 +225,11 @@ const STRINGS = {
     "p.sparkle": "Funkeln",
     "p.strobe": "Stroboskop",
     sTitle: "Light-Companion-Einstellungen",
+    secAi: "KI",
+    secLights: "Lichter",
+    secRooms: "Räume",
+    secMusic: "Musik",
+    secDisplay: "Anzeige",
     sClose: "Schließen",
     sSave: "Speichern",
     sCancel: "Abbrechen",
@@ -321,6 +364,33 @@ function averageColor(lights) {
 
 const css = (rgb) => `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
 
+const shade = (rgb, f) => rgb.map((v) => Math.round(clamp(v * f, 0, 255)));
+
+const isRgb = (c) => Array.isArray(c) && c.length >= 3 && c.slice(0, 3).every((v) => Number.isFinite(Number(v)));
+
+/** Colors of a running effect or an applied look: its palette, else its white tone. */
+function runColors(look) {
+  const palette = Array.isArray(look?.palette) ? look.palette.filter(isRgb).map((c) => c.slice(0, 3).map((v) => Math.round(clamp(Number(v), 0, 255)))) : [];
+  if (palette.length) return palette;
+  const kelvin = Number(look?.color_temp_kelvin);
+  return kelvin > 0 ? [kelvinToRgb(kelvin)] : [];
+}
+
+/** What an answer did, from its looks: "stop", "off" (lights off) or "apply". */
+function lookKind(looks) {
+  const actions = (Array.isArray(looks) ? looks : []).map((l) => l?.action).filter(Boolean);
+  if (!actions.length) return "apply";
+  if (actions.every((a) => a === "stop")) return "stop";
+  return actions.every((a) => a === "off" || a === "stop") ? "off" : "apply";
+}
+
+/** Perceived lightness 0..255 of a computed CSS color (rgb() or color(srgb …)). */
+function luma(color) {
+  const scale = String(color).startsWith("color(") ? 255 : 1; // color(srgb 0..1) after a color-mix()
+  const [r, g, b] = (String(color).match(/[\d.]+/g) || [0, 0, 0]).map((v) => Number(v) * scale);
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
 /** Lights that are on, each counted once: groups stand for their members. */
 function countLightsOn(infos, states, excluded) {
   const leaves = new Set();
@@ -387,25 +457,29 @@ const STYLE = `
    primary / secondary background / divider are never used. Override: --lightcompanion-*. */
 :host {
   --lc-text: var(--lightcompanion-text, var(--primary-text-color, #212121));
-  --lc-muted: var(--lightcompanion-muted, color-mix(in srgb, var(--lc-text) 78%, transparent));
-  --lc-line: var(--lightcompanion-line, color-mix(in srgb, var(--lc-text) 16%, transparent));
-  --lc-control-line: var(--lightcompanion-control-line, color-mix(in srgb, var(--lc-text) 30%, transparent));
-  --lc-field: var(--lightcompanion-field, color-mix(in srgb, var(--lc-text) 8%, transparent));
+  --lc-muted: var(--lightcompanion-muted, color-mix(in srgb, var(--lc-text) 76%, transparent));
+  --lc-line: var(--lightcompanion-line, color-mix(in srgb, var(--lc-text) 13%, transparent));
+  --lc-control-line: var(--lightcompanion-control-line, color-mix(in srgb, var(--lc-text) 26%, transparent));
+  --lc-field: var(--lightcompanion-field, color-mix(in srgb, var(--lc-text) 7%, transparent));
+  --lc-bubble: var(--lightcompanion-bubble, color-mix(in srgb, var(--lc-text) 10%, transparent));
   --lc-hover: var(--lightcompanion-hover, color-mix(in srgb, var(--lc-text) 14%, transparent));
   --lc-press: var(--lightcompanion-press, color-mix(in srgb, var(--lc-text) 22%, transparent));
   --lc-focus: var(--lightcompanion-focus, color-mix(in srgb, var(--lc-text) 85%, transparent));
-  --lc-off: var(--lightcompanion-off, color-mix(in srgb, var(--lc-text) 50%, transparent));
+  --lc-off: var(--lightcompanion-off, color-mix(in srgb, var(--lc-text) 46%, transparent));
+  --lc-well: var(--lightcompanion-well, color-mix(in srgb, var(--lc-text) 4%, transparent));
   --lc-accent: var(--lightcompanion-accent, var(--accent-color, #ffc107));
+  --lc-on-accent: var(--lightcompanion-on-accent, var(--lc-on-accent-auto, #1d1500));
   --lc-accent-fill: var(--lightcompanion-accent-fill, color-mix(in srgb, var(--lc-accent) 16%, transparent));
-  --lc-accent-line: var(--lightcompanion-accent-line, color-mix(in srgb, var(--lc-accent) 45%, transparent));
-  --lc-accent-ink: var(--lightcompanion-accent-ink, color-mix(in srgb, var(--lc-accent) 45%, var(--lc-text)));
+  --lc-accent-line: var(--lightcompanion-accent-line, color-mix(in srgb, var(--lc-accent) 42%, transparent));
+  --lc-accent-ink: var(--lightcompanion-accent-ink, color-mix(in srgb, var(--lc-accent) 55%, var(--lc-text)));
   --lc-error: var(--lightcompanion-error, var(--error-color, #e53935));
-  --lc-error-fill: var(--lightcompanion-error-fill, color-mix(in srgb, var(--lc-error) 14%, transparent));
+  --lc-error-fill: var(--lightcompanion-error-fill, color-mix(in srgb, var(--lc-error) 15%, transparent));
   --lc-error-line: var(--lightcompanion-error-line, color-mix(in srgb, var(--lc-error) 45%, transparent));
-  --lc-error-ink: var(--lightcompanion-error-ink, color-mix(in srgb, var(--lc-error) 40%, var(--lc-text)));
+  --lc-error-ink: var(--lightcompanion-error-ink, color-mix(in srgb, var(--lc-error) 45%, var(--lc-text)));
   --lc-sheet: var(--lightcompanion-sheet, var(--card-background-color, #fff));
   --lc-control-radius: var(--lightcompanion-control-radius, 14px);
-  --lc-max: var(--lightcompanion-max-height, clamp(420px, calc(100dvh - 150px), 580px));
+  --lc-pill: var(--lightcompanion-pill-radius, 999px);
+  --lc-max: var(--lightcompanion-max-height, clamp(420px, calc(100dvh - 150px), 600px));
   display: flex; flex-direction: column; height: 100%; container-type: inline-size; color: var(--lc-text);
 }
 /* glass: translucent surface for dashboards with a dark (or image) background */
@@ -416,25 +490,28 @@ const STYLE = `
   --lc-error: var(--lightcompanion-error, #e53935);
   --lc-surface: var(--lightcompanion-surface, color-mix(in srgb, var(--lc-text) 6%, transparent));
   --lc-line: var(--lightcompanion-line, color-mix(in srgb, var(--lc-text) 12%, transparent));
-  --lc-radius: var(--lightcompanion-radius, 14px);
+  --lc-radius: var(--lightcompanion-radius, 18px);
   --lc-shadow: var(--lightcompanion-shadow, none);
 }
 :host([data-appearance="glass"][data-tone="dark"]) { --lc-sheet: var(--lightcompanion-sheet, #0e1620); }
-:host([data-appearance="glass"]) ha-card { background: var(--lc-surface); border: 1px solid var(--lc-line); border-radius: var(--lc-radius); box-shadow: var(--lc-shadow); }
-:host([data-tone="dark"]) { color-scheme: dark; }
+:host([data-appearance="glass"]) ha-card { background: var(--lc-surface); border: 1px solid var(--lc-line); border-radius: var(--lc-radius); box-shadow: var(--lc-shadow);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+:host([data-tone="dark"]) { color-scheme: dark; --lc-well: var(--lightcompanion-well, color-mix(in srgb, #000 17%, transparent)); }
 :host([data-tone="light"]) { color-scheme: light; }
 /* Engines without color-mix (older WebViews on wall tablets): fixed neutral tints, so inputs,
    chips and buttons keep their lines. The neutral grey holds on light and dark themes. */
 @supports not (color: color-mix(in srgb, red 50%, blue)) {
   :host, :host([data-appearance="glass"]) {
     --lc-muted: var(--lightcompanion-muted, var(--secondary-text-color, #727272));
-    --lc-line: var(--lightcompanion-line, rgba(127, 127, 127, .3));
-    --lc-control-line: var(--lightcompanion-control-line, rgba(127, 127, 127, .55));
-    --lc-field: var(--lightcompanion-field, rgba(127, 127, 127, .14));
+    --lc-line: var(--lightcompanion-line, rgba(127, 127, 127, .26));
+    --lc-control-line: var(--lightcompanion-control-line, rgba(127, 127, 127, .5));
+    --lc-field: var(--lightcompanion-field, rgba(127, 127, 127, .13));
+    --lc-bubble: var(--lightcompanion-bubble, rgba(127, 127, 127, .18));
     --lc-hover: var(--lightcompanion-hover, rgba(127, 127, 127, .24));
     --lc-press: var(--lightcompanion-press, rgba(127, 127, 127, .34));
     --lc-focus: var(--lightcompanion-focus, var(--lc-text));
     --lc-off: var(--lightcompanion-off, rgba(127, 127, 127, .8));
+    --lc-well: var(--lightcompanion-well, rgba(127, 127, 127, .08));
     --lc-accent-fill: var(--lightcompanion-accent-fill, rgba(255, 193, 7, .16));
     --lc-accent-line: var(--lightcompanion-accent-line, rgba(255, 193, 7, .45));
     --lc-accent-ink: var(--lightcompanion-accent-ink, var(--lc-text));
@@ -442,10 +519,12 @@ const STYLE = `
     --lc-error-line: var(--lightcompanion-error-line, rgba(229, 57, 53, .45));
     --lc-error-ink: var(--lightcompanion-error-ink, var(--lc-text));
   }
+  :host([data-tone="dark"]) { --lc-well: var(--lightcompanion-well, rgba(0, 0, 0, .17)); }
   :host([data-appearance="glass"]) { --lc-surface: var(--lightcompanion-surface, rgba(127, 127, 127, .1)); }
+  .bubble.user { background: var(--lc-accent-fill) !important; }
 }
 @supports not (height: 100dvh) {
-  :host { --lc-max: var(--lightcompanion-max-height, clamp(420px, calc(100vh - 150px), 580px)); }
+  :host { --lc-max: var(--lightcompanion-max-height, clamp(420px, calc(100vh - 150px), 600px)); }
   .fs { height: var(--vv-height, 100vh) !important; }
 }
 
@@ -454,9 +533,12 @@ const STYLE = `
 *::-webkit-scrollbar-thumb { background: var(--lc-off); border-radius: 8px; }
 *::-webkit-scrollbar-track { background: transparent; }
 [hidden] { display: none !important; }
-svg { fill: currentColor; flex: none; }
-button { font: inherit; color: inherit; cursor: pointer; }
+svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+svg.solid { fill: currentColor; stroke: none; }
+button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--lc-focus); outline-offset: 2px; }
+.probe { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; color: var(--lc-accent); }
 
 /* tooltips: app-styled, label tier (delayed), hover-capable devices only */
 [data-tip] { position: relative; }
@@ -464,7 +546,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   [data-tip]::after {
     content: attr(data-tip); position: absolute; z-index: 20; right: 0; top: calc(100% + 6px);
     background: linear-gradient(var(--lc-hover), var(--lc-hover)), var(--lc-sheet); color: var(--lc-text); border: 1px solid var(--lc-control-line);
-    font-size: 12px; font-weight: 400; line-height: 1; padding: 6px 8px; border-radius: 6px; white-space: nowrap;
+    font-size: 12px; font-weight: 400; line-height: 1; letter-spacing: 0; padding: 6px 8px; border-radius: 8px; white-space: nowrap;
     opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease 0s;
   }
   [data-tip].tip-up::after { top: auto; bottom: calc(100% + 6px); }
@@ -473,121 +555,222 @@ button { font: inherit; color: inherit; cursor: pointer; }
   [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: .5s; }
 }
 
-/* layout: the header (orb, room, lights on, status) and the chat. The card is as high as its
+/* layout: the stage (orb, room, lamps, what runs) and the chat. The card is as high as its
    content up to --lc-max; from there on the message list scrolls. */
-ha-card { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: var(--lc-max); overflow: hidden; position: relative; isolation: isolate; color: var(--lc-text); }
+ha-card { --lc-orb: 52px; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: var(--lc-max); overflow: hidden; position: relative; isolation: isolate; color: var(--lc-text); }
 :host([fill]) ha-card { flex: 1 1 auto; max-height: none; }
-.side { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "orb info tools" "status status status"; align-items: center; align-content: start; column-gap: 12px; padding: 12px; }
-.chat { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.tools { grid-area: tools; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.tools .row { gap: 6px; }
-.meter { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 2px; }
-.meter.warn { color: var(--lc-accent-ink); }
-.meter.bad { color: var(--lc-error-ink); }
-.orbwrap { grid-area: orb; position: relative; width: 52px; aspect-ratio: 1; display: grid; place-items: center; }
-.halo { position: absolute; inset: -90%; border-radius: 50%; filter: blur(28px); opacity: 0; pointer-events: none; z-index: 0;
+.side { position: relative; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 12px 14px; }
+.chat { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; background: var(--lc-well); border-top: 1px solid var(--lc-line); }
+
+/* the stage */
+.glow { position: absolute; z-index: 0; inset: 0; overflow: hidden; pointer-events: none; }
+.halo { position: absolute; left: -70px; top: -90px; width: 300px; height: 250px; border-radius: 50%; filter: blur(48px); opacity: 0; pointer-events: none;
   transition: background-color 1.2s ease, opacity 1.2s ease; }
-.orb { --gs: 52px; position: relative; z-index: 1; width: 100%; height: 100%; border-radius: 50%; transition: background-color 1.2s ease, box-shadow 1.2s ease, opacity 1.2s ease, transform 1.2s ease;
-  box-shadow: 0 0 calc(var(--gs) * (.22 + var(--lvl, 0) * .3)) calc(var(--gs) * (.03 + var(--lvl, 0) * .06)) color-mix(in srgb, var(--col, transparent) calc(30% + var(--lvl, 0) * 40%), transparent); }
-.orb.off { box-shadow: none; }
+.head { position: relative; z-index: 1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 14px; }
+.orbwrap { position: relative; width: var(--lc-orb); aspect-ratio: 1; display: grid; place-items: center; }
+.ring { position: absolute; inset: -6px; border-radius: 50%; opacity: 0; pointer-events: none; transition: opacity .5s ease;
+  background: conic-gradient(var(--ring, var(--lc-accent), transparent, var(--lc-accent)));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
+.orbwrap.running .ring { opacity: .95; animation: spin 10s linear infinite; }
+.orbwrap.busy .ring { opacity: 1; background: conic-gradient(transparent 0 55%, var(--lc-accent)); animation: spin 1.1s linear infinite; }
+.orbwrap.listening .ring { opacity: 1; background: var(--lc-error); animation: none; transform: scale(calc(1 + var(--voice, 0) * .22)); transition: transform .09s linear, opacity .3s ease; }
+.orb { position: relative; z-index: 1; width: 100%; height: 100%; border-radius: 50%;
+  transition: background-color 1.2s ease, box-shadow 1.2s ease, opacity 1.2s ease, transform .5s ease;
+  box-shadow: 0 0 calc(var(--lc-orb) * (.22 + var(--lvl, 0) * .34)) calc(var(--lc-orb) * (.02 + var(--lvl, 0) * .07)) color-mix(in srgb, var(--col, transparent) calc(30% + var(--lvl, 0) * 42%), transparent); }
+.orb.off { box-shadow: inset 0 0 0 1px var(--lc-control-line); }
 .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
-  background: radial-gradient(circle at 32% 26%, rgba(255,255,255,.55), rgba(255,255,255,0) 52%), radial-gradient(circle at 70% 80%, rgba(0,0,0,.22), rgba(0,0,0,0) 60%); }
-.orb.running { animation: breathe 4s ease-in-out infinite; }
-@keyframes breathe { 50% { transform: scale(1.045); } }
-.info { grid-area: info; position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.where { font-size: 16px; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
-.sub { font-size: 14px; line-height: 1.3; color: var(--lc-muted); display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
-.sub .count { font-variant-numeric: tabular-nums; }
-.sub .state { overflow: hidden; text-overflow: ellipsis; }
-.dots { display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; min-height: 10px; margin-top: 4px; }
-.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid transparent; transition: background-color 1s ease, box-shadow 1s ease; cursor: default; }
+  background: radial-gradient(circle at 32% 26%, rgba(255,255,255,.62), rgba(255,255,255,0) 50%), radial-gradient(circle at 72% 82%, rgba(0,0,0,.28), rgba(0,0,0,0) 62%);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), inset 0 -3px 8px rgba(0,0,0,.18); }
+.orbwrap.running .orb { animation: breathe 4s ease-in-out infinite; }
+.orbwrap.busy .orb { animation: breathe 1.3s ease-in-out infinite; }
+.orbwrap.listening .orb { animation: none; transform: scale(calc(1 + var(--voice, 0) * .12)); transition: transform .09s linear, background-color 1.2s ease; }
+@keyframes breathe { 50% { transform: scale(1.05); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes drift { to { background-position: 100% 100%; } }
+.info { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.where { max-width: 100%; font-size: 17px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 21px; }
+.lampsbtn { max-width: 100%; min-height: 44px; margin: 0 0 -8px -8px; padding: 3px 8px 6px; border: 0; background: none; border-radius: 12px; text-align: left;
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 6px; transition: background .15s; }
+.lampsbtn:disabled { cursor: default; }
+@media (hover: hover) { .lampsbtn:not(:disabled):hover { background: var(--lc-hover); } }
+.lampsbtn:not(:disabled):active { background: var(--lc-press); }
+.lampsbtn .line { max-width: 100%; display: flex; align-items: center; gap: 4px; font-size: 14px; line-height: 1.3; color: var(--lc-muted); white-space: nowrap; }
+.lampsbtn .count { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.lampsbtn .chev { width: 16px; height: 16px; transition: transform .2s ease; }
+.lampsbtn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.lampsbtn:disabled .chev { display: none; }
+.dots { display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; max-width: 100%; }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid transparent; transition: background-color 1s ease, box-shadow 1s ease; }
 .dot.off { background: transparent !important; border-color: var(--lc-off); box-shadow: none !important; }
+.tools { position: relative; z-index: 1; align-self: start; display: flex; align-items: center; gap: 2px; }
+.meter { margin-top: 10px; font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 5px 9px; border-radius: var(--lc-pill); }
+.meter.warn { color: var(--lc-accent-ink); background: var(--lc-accent-fill); }
+.meter.bad { color: var(--lc-error-ink); background: var(--lc-error-fill); }
 
-.status { grid-area: status; position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; min-width: 0; }
-.status:empty { display: none; }
-.status .pills { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1 1 200px; }
-.pill { max-width: 100%; border: 1px solid var(--lc-line); border-radius: var(--lc-control-radius); padding: 5px 10px; display: inline-flex; gap: 8px; align-items: center; color: var(--lc-muted); overflow-wrap: anywhere; }
-.pill.warn { color: var(--lc-accent-ink); border-color: var(--lc-accent-line); }
-.pill.live { color: var(--lc-text); background: var(--lc-accent-fill); border-color: var(--lc-accent-line); }
-.pill.live::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--lc-accent); animation: breathe 2s ease-in-out infinite; }
-.stopbtn { flex: none; min-height: 44px; padding: 0 14px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-error-line); color: var(--lc-error-ink); background: var(--lc-error-fill); font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
-.stopbtn svg { width: 18px; height: 18px; }
-@media (hover: hover) { .stopbtn:hover { background: color-mix(in srgb, var(--lc-error) 24%, transparent); } }
-.stopbtn:active { background: color-mix(in srgb, var(--lc-error) 34%, transparent); }
+/* the lamps of the rooms in focus: a tap opens Home Assistant's own light dialog */
+.lamps { position: relative; z-index: 1; flex: none; display: flex; flex-direction: column; gap: 2px; max-height: 204px; overflow: hidden auto; padding: 4px; border-radius: 16px;
+  background: var(--lc-field); border: 1px solid var(--lc-line); animation: rise .2s ease both; }
+.lamp { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px 0 12px; border: 0; background: none; border-radius: 12px;
+  text-align: left; font-size: 14px; line-height: 1.3; }
+@media (hover: hover) { .lamp:hover { background: var(--lc-hover); } }
+.lamp:active { background: var(--lc-press); }
+.lamp .sw { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid transparent; transition: background-color 1s ease, box-shadow 1s ease; }
+.lamp .sw.off { background: transparent !important; border-color: var(--lc-off); box-shadow: none !important; }
+.lamp .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lamp .val { color: var(--lc-muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lamp svg { width: 16px; height: 16px; color: var(--lc-off); }
 
-.msgs { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: auto; padding: 12px 12px 4px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--lc-line); }
+/* what runs right now: one tile per room, like a track that plays */
+.now { position: relative; z-index: 1; flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.now:empty { display: none; }
+.tile { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 6px 8px 8px; border-radius: 16px; overflow: hidden;
+  background: var(--lc-field); border: 1px solid var(--lc-line); animation: rise .25s ease both; }
+.tile .sw { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: var(--lc-muted); background-size: 220% 220%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+.tile .sw.live { animation: drift 5s ease-in-out infinite alternate; }
+.tile .sw.dark { background: var(--lc-hover); box-shadow: inset 0 0 0 1px var(--lc-line); }
+.tile .sw svg { width: 18px; height: 18px; }
+.tile .tx { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tile .t1 { font-size: 14px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .t2 { font-size: 13px; line-height: 1.35; color: var(--lc-muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.tile .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--lc-line); }
+.tile .bar i { display: block; height: 100%; width: 0; background: var(--lc-accent); border-radius: 0 3px 3px 0; transition: width 1s linear; }
+.now .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; font-size: 13px; color: var(--lc-muted); }
+.now .foot:empty { display: none; }
+.now .warnline { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.4; color: var(--lc-accent-ink); }
+.now .warnline svg { width: 16px; height: 16px; margin-top: 1px; }
+.textbtn { margin-left: auto; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: var(--lc-pill); color: var(--lc-error-ink); font-size: 13px; font-weight: 500; }
+@media (hover: hover) { .textbtn:hover { background: var(--lc-error-fill); } }
+.textbtn:active { background: color-mix(in srgb, var(--lc-error) 28%, transparent); }
+
+/* chat */
+.msgs { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 6px; }
 .msgs:empty { display: none; }
 .msgs > * { flex: none; }
-.bubble { max-width: min(86%, 72ch); padding: 9px 13px; border-radius: 14px; border: 1px solid var(--lc-line); line-height: 1.4; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bubble.user { align-self: flex-end; background: var(--lc-accent-fill); border-color: var(--lc-accent-line); border-bottom-right-radius: 5px; }
-.bubble.bot { align-self: flex-start; background: var(--lc-field); border-bottom-left-radius: 5px; }
-.bubble.err { background: var(--lc-error-fill); border-color: var(--lc-error-line); }
-.bubble .tag { display: block; margin-top: 4px; font-size: 12px; color: var(--lc-muted); }
-.typing span { display: inline-block; width: 6px; height: 6px; margin: 0 2px; border-radius: 50%; background: var(--lc-muted); animation: blink 1.2s infinite both; }
+.bubble { max-width: min(86%, 68ch); padding: 9px 14px 10px; border-radius: 18px; line-height: 1.45; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble.new, .quick.new { animation: rise .22s ease both; } /* .22s = RISE_MS */
+.bubble.user { align-self: flex-end; border-bottom-right-radius: 6px; box-shadow: inset 0 0 0 1px var(--lc-accent-line);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--lc-accent) 32%, transparent), color-mix(in srgb, var(--lc-accent) 20%, transparent)); }
+.bubble.bot { align-self: flex-start; background: var(--lc-bubble); border-bottom-left-radius: 6px; }
+.bubble.user + .bubble.bot, .bubble.bot + .bubble.user { margin-top: 4px; }
+.bubble.err { display: flex; align-items: flex-start; gap: 10px; background: var(--lc-error-fill); box-shadow: inset 0 0 0 1px var(--lc-error-line); }
+.bubble.err > svg { width: 18px; height: 18px; margin-top: 2px; color: var(--lc-error-ink); }
+.bubble.err > span { min-width: 0; }
+.did { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--lc-line); font-size: 12.5px; line-height: 1.3; color: var(--lc-muted); white-space: normal; }
+.did + .did { margin-top: 6px; padding-top: 0; border-top: 0; }
+.did .sws { display: inline-flex; gap: 3px; margin-right: 2px; }
+.did .sws i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 0 0 1px rgba(0,0,0,.12); }
+.did .bit { padding: 2px 8px; border-radius: var(--lc-pill); background: var(--lc-field); box-shadow: inset 0 0 0 1px var(--lc-line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.did .rooms { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.did .rooms svg { width: 13px; height: 13px; }
+.typing { display: inline-flex; align-items: center; gap: 5px; padding: 15px 16px; }
+.typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--lc-muted); animation: blink 1.2s infinite both; }
 .typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
-@keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
-.empty { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
-.empty .title { font-size: 14px; line-height: 1.4; color: var(--lc-muted); }
-.empty .help { font-size: 14px; line-height: 1.4; max-width: 60ch; color: var(--lc-muted); display: none; }
+@keyframes blink { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+.skel { display: flex; flex-direction: column; gap: 9px; padding: 4px 2px 6px; }
+.skel i { display: block; height: 13px; width: 62%; border-radius: 7px; background: var(--lc-bubble); animation: glow 1.1s ease-in-out infinite alternate; }
+.skel i:first-child { width: 44%; height: 20px; }
+.skel i:last-child { width: 36%; height: 38px; margin-top: 6px; border-radius: var(--lc-pill); }
+@keyframes glow { to { opacity: .4; } }
+.empty { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 2px 2px 6px; }
+.empty .hello { font-size: 19px; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.empty .hint { font-size: 14px; line-height: 1.45; max-width: 62ch; color: var(--lc-muted); }
+.empty .help { display: none; }
 .sugs, .quick { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.quick { align-self: flex-start; }
-.chip { display: inline-flex; max-width: 100%; border: 1px solid var(--lc-control-line); background: var(--lc-field); border-radius: var(--lc-control-radius); }
-.chip button { border: 0; background: none; border-radius: calc(var(--lc-control-radius) - 1px); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
-@media (hover: hover) { .chip button:hover { background: var(--lc-hover); } }
+.sugs { margin-top: 10px; }
+.quick { align-self: flex-start; margin-top: 4px; }
+.chip { display: inline-flex; max-width: 100%; border-radius: var(--lc-pill); background: var(--lc-bubble); box-shadow: inset 0 0 0 1px var(--lc-line); }
+.chip button { border: 0; background: none; border-radius: var(--lc-pill); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; transition: background .15s; }
+@media (hover: hover) { .chip button:hover:not(:disabled) { background: var(--lc-hover); } }
 .chip button:active:not(:disabled) { background: var(--lc-press); }
-.chip .sug { min-width: 44px; padding: 4px 14px; gap: 8px; font-size: 14px; line-height: 1.25; text-align: left; overflow-wrap: anywhere; }
-.chip .sug svg { width: 16px; height: 16px; opacity: .75; }
-.chip.fav .sug { padding-right: 6px; }
+.chip .sug { min-width: 44px; padding: 4px 16px 4px 13px; gap: 8px; font-size: 14px; line-height: 1.25; text-align: left; overflow-wrap: anywhere; }
+.chip .sug svg { width: 17px; height: 17px; color: var(--lc-accent-ink); }
+.chip.plain .sug { padding-left: 16px; }
+.chip.fav .sug { padding-right: 4px; }
 .chip .forget { flex: none; width: 44px; padding: 0; color: var(--lc-muted); }
-.chip .forget svg { width: 18px; height: 18px; }
-.chip .forget:disabled { opacity: .45; cursor: default; }
-.quick .chip { border-color: var(--lc-accent-line); background: var(--lc-accent-fill); }
+.chip .forget svg { width: 16px; height: 16px; }
+.chip .forget:disabled { opacity: .45; }
+.quick.answer .chip { background: var(--lc-accent-fill); box-shadow: inset 0 0 0 1px var(--lc-accent-line); }
+.quick.soft .chip { background: none; }
+.quick.soft .sug svg { color: var(--lc-muted); }
+/* fine pointers: lower chips; touch keeps the 44 px target */
+@media (hover: hover) and (pointer: fine) {
+  .chip button { min-height: 38px; }
+  .chip .forget { width: 38px; }
+  .quick.soft .chip button { min-height: 34px; font-size: 13px; }
+}
 
-.composer { flex: none; display: flex; gap: 8px; padding: 8px 12px 12px; align-items: center; }
-.composer input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; text-overflow: ellipsis; }
-.composer input::placeholder { color: var(--lc-muted); opacity: 1; text-overflow: ellipsis; }
+.composer { flex: none; padding: 8px 14px 14px; }
+.field { display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 4px 4px 4px 8px; border-radius: calc(var(--lc-control-radius) + 12px);
+  background: var(--lc-field); box-shadow: inset 0 0 0 1px var(--lc-control-line); transition: box-shadow .15s ease, background .15s ease; }
+.field:focus-within { box-shadow: inset 0 0 0 1.5px var(--lc-accent), 0 0 0 4px var(--lc-accent-fill); }
+.field input { flex: 1; min-width: 0; min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--lc-text); font: inherit; font-size: 16px; text-overflow: ellipsis; outline: none; }
+.field input::placeholder { color: var(--lc-muted); opacity: 1; text-overflow: ellipsis; }
+.field input:disabled { opacity: .6; }
 /* narrow cards (360 px phones): the whole placeholder still fits */
 @container (max-width: 345px) {
-  .composer { gap: 6px; padding-left: 8px; padding-right: 8px; }
-  .composer input { padding: 0 10px; }
-  .composer input::placeholder { font-size: 15px; }
+  .composer { padding-left: 8px; padding-right: 8px; }
+  .field input { padding: 0 4px; }
+  .field input::placeholder { font-size: 15px; }
 }
-.composer input:focus { outline: 2px solid var(--lc-focus); outline-offset: 1px; }
-.iconbtn { width: 44px; height: 44px; flex: none; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-line); background: var(--lc-field); display: grid; place-items: center; padding: 0; transition: background .2s, color .2s; }
-@media (hover: hover) { .iconbtn:hover { background: var(--lc-hover); } }
+.cbtn { position: relative; width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--lc-muted); display: grid; place-items: center; padding: 0;
+  transition: background .15s ease, color .15s ease, transform .1s ease; }
+.cbtn svg { width: 22px; height: 22px; }
+@media (hover: hover) { .cbtn:hover:not(:disabled):not(.send):not(.rec) { background: var(--lc-hover); color: var(--lc-text); } }
+.cbtn:active:not(:disabled) { transform: scale(.93); }
+.cbtn.send { background: var(--lc-accent); color: var(--lc-on-accent); }
+.cbtn.send svg { stroke-width: 2.4; }
+@media (hover: hover) { .cbtn.send:hover:not(:disabled) { filter: brightness(1.1); } }
+.cbtn.send:disabled { background: var(--lc-hover); color: var(--lc-off); }
+.cbtn.rec { background: var(--lc-error); color: #fff; }
+.cbtn.rec::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--lc-error); opacity: .35; z-index: -1; transform: scale(calc(1.12 + var(--voice, 0) * .5)); transition: transform .09s linear; }
+.iconbtn { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--lc-muted); display: grid; place-items: center; padding: 0; transition: background .15s ease, color .15s ease; }
+@media (hover: hover) { .iconbtn:hover:not(:disabled) { background: var(--lc-hover); color: var(--lc-text); } }
 .iconbtn:active:not(:disabled) { background: var(--lc-press); }
-.iconbtn svg { width: 22px; height: 22px; }
-.iconbtn.primary { background: var(--lc-accent-fill); border-color: var(--lc-accent-line); color: var(--lc-accent-ink); }
-@media (hover: hover) { .iconbtn.primary:hover { background: color-mix(in srgb, var(--lc-accent) 28%, transparent); } }
-.iconbtn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--lc-accent) 38%, transparent); }
-.iconbtn:disabled { opacity: .5; cursor: default; }
-.iconbtn.rec { background: var(--lc-error-fill); border-color: var(--lc-error-line); color: var(--lc-error-ink); animation: breathe 1.2s ease-in-out infinite; }
-.notice { padding: 10px 12px; border-radius: 10px; background: var(--lc-field); border: 1px solid var(--lc-line); font-size: 14px; line-height: 1.4; }
+.iconbtn svg { width: 20px; height: 20px; }
+.iconbtn:disabled { opacity: .5; }
+.iconbtn.stop { color: var(--lc-error-ink); }
+.iconbtn.stop svg { width: 32px; height: 32px; padding: 9px; border-radius: 50%; background: var(--lc-error-fill); transition: background .15s ease; }
+@media (hover: hover) { .iconbtn.stop:hover:not(:disabled) { background: none; color: var(--lc-error-ink); } .iconbtn.stop:hover:not(:disabled) svg { background: color-mix(in srgb, var(--lc-error) 30%, transparent); } }
+.iconbtn.stop:active:not(:disabled) { background: none; }
+.notice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--lc-field); border: 1px solid var(--lc-line); font-size: 14px; line-height: 1.4; }
+.notice svg { width: 18px; height: 18px; margin-top: 1px; color: var(--lc-muted); }
 
-/* narrow: the idle state line would only be cut off next to the light count */
-@container (max-width: 519.98px) {
-  .sub .sep, .sub .state { display: none; }
-}
-/* inline keyboard on touch: the card fits the visible area, the header shrinks */
-ha-card.kb .side { padding: 8px 12px; }
-ha-card.kb .orbwrap { width: 36px; }
-ha-card.kb .orb { --gs: 36px; }
-ha-card.kb .dots, ha-card.kb .meter { display: none; }
+/* inline keyboard on touch: the card fits the visible area, the stage shrinks */
+ha-card.kb { --lc-orb: 36px; }
+ha-card.kb .side { padding: 8px 12px; gap: 6px; }
+ha-card.kb .dots, ha-card.kb .meter, ha-card.kb .lamps { display: none; }
 
-/* wide: header column left of the chat; still only as high as the content */
+/* wide: the stage as a column left of the chat; still only as high as the content */
 @container (min-width: 700px) {
-  ha-card { flex-direction: row; align-items: stretch; }
-  .side { flex: 0 0 clamp(250px, 24%, 340px); padding: 16px; border-right: 1px solid var(--lc-line); }
-  .msgs { border-top: 0; padding: 16px 16px 4px; }
-  .composer { padding: 8px 16px 16px; }
-  .tools .row { flex-direction: column; }
-  .where { white-space: normal; overflow-wrap: anywhere; }
-  .sub { flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
-  .sub .sep { display: none; }
-  .dots { flex-wrap: wrap; }
-  .status { flex-direction: column; align-items: flex-start; margin-top: 14px; }
-  .status .pills { flex: none; max-width: 100%; }
+  ha-card { --lc-orb: 84px; flex-direction: row; align-items: stretch; }
+  .side { flex: 0 0 clamp(264px, 26%, 344px); padding: 18px 16px 16px; gap: 14px; overflow: hidden auto; }
+  .halo { left: -15%; top: -120px; width: 130%; height: 340px; }
+  .head { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 10px; }
+  .info { align-items: center; max-width: 100%; }
+  .where { font-size: 18px; white-space: normal; text-align: center; overflow-wrap: break-word; padding: 0 4px; }
+  .lampsbtn { margin: 2px 0 -4px; align-items: center; }
+  .dots { flex-wrap: wrap; justify-content: center; }
+  .meter { margin-top: 12px; }
+  .tools { position: absolute; top: -8px; right: -8px; flex-direction: column; }
+  .chat { border-top: 0; border-left: 1px solid var(--lc-line); }
+  .msgs { padding: 18px max(20px, calc((100% - 880px) / 2)) 6px; }
+  .composer { padding: 8px max(20px, calc((100% - 880px) / 2)) 18px; }
+  :host([fill]) .msgs > .empty:first-child { margin-block: auto; }
+}
+/* narrow: three suggestions are enough, and several running rooms become one-line rows so
+   the chat keeps its room */
+@container (max-width: 699.98px) {
+  .sugs > .chip:nth-child(n + 4) { display: none; }
+  ha-card.kb .now { display: none; }
+  .now:has(.tile + .tile) { gap: 6px; }
+  .now:has(.tile + .tile) .tile { padding: 2px 2px 2px 8px; border-radius: 14px; }
+  .now:has(.tile + .tile) .tile .sw { width: 28px; height: 28px; border-radius: 8px; }
+  .now:has(.tile + .tile) .tile .sw svg { width: 15px; height: 15px; }
+  .now:has(.tile + .tile) .tile .tx { flex-direction: row; align-items: baseline; gap: 8px; }
+  .now:has(.tile + .tile) .tile .t1 { flex: 0 1 auto; max-width: 55%; }
+  .now:has(.tile + .tile) .tile .t2 { flex: 1 1 0; min-width: 0; display: block; white-space: nowrap; text-overflow: ellipsis; }
 }
 
 /* full-screen chat: a modal <dialog> (top layer); .plain is the fallback without <dialog>.
@@ -596,62 +779,105 @@ ha-card.kb .dots, ha-card.kb .meter { display: none; }
   background: linear-gradient(var(--lc-sheet), var(--lc-sheet)), linear-gradient(var(--primary-background-color, #fff), var(--primary-background-color, #fff)), Canvas; color: var(--lc-text); }
 .fs[open], .fs.plain { display: flex; flex-direction: column; }
 .fs::backdrop { background: var(--lc-sheet, #000); }
-.fs > header { flex: none; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--lc-line);
-  padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px)); }
+.fs > header { flex: none; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--lc-line);
+  padding: calc(8px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 8px calc(16px + env(safe-area-inset-left, 0px)); }
+.fs .fsorb { flex: none; width: 28px; height: 28px; margin-right: 8px; border-radius: 50%; position: relative; transition: background-color 1.2s ease, opacity 1.2s ease; }
+.fs .fsorb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 32% 26%, rgba(255,255,255,.6), rgba(255,255,255,0) 52%), radial-gradient(circle at 72% 82%, rgba(0,0,0,.26), rgba(0,0,0,0) 62%); }
 .fs .titles { flex: 1; min-width: 0; }
 .fs h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.25; }
-.fs .sub { display: block; text-overflow: ellipsis; }
-.fs .chat { width: 100%; max-width: 760px; margin: 0 auto; }
-.fs .msgs, .fs .msgs:empty { display: flex; border-top: 0; overscroll-behavior: contain;
-  padding: 12px calc(12px + env(safe-area-inset-right, 0px)) 12px calc(12px + env(safe-area-inset-left, 0px)); }
+.fs .sub { font-size: 13px; line-height: 1.3; color: var(--lc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs .chat { width: 100%; max-width: 760px; margin: 0 auto; background: none; border: 0; }
+.fs .msgs, .fs .msgs:empty { display: flex; overscroll-behavior: contain;
+  padding: 14px calc(14px + env(safe-area-inset-right, 0px)) 12px calc(14px + env(safe-area-inset-left, 0px)); }
 .fs .msgs > :first-child { margin-top: auto; } /* a short chat sits above the composer */
-.fs .empty .help { display: block; }
-.fs .composer { border-top: 1px solid var(--lc-line);
-  padding: 8px calc(12px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
+.fs .empty .help { display: block; font-size: 14px; line-height: 1.45; max-width: 62ch; color: var(--lc-muted); }
+.fs .sugs > .chip { display: inline-flex; }
+.fs .composer { padding: 8px calc(12px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
 /* the keyboard covers the home indicator: no inset above it */
 .fs.kb .composer { padding-bottom: 8px; }
 
 /* settings */
-.backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1000; display: grid; place-items: center; padding: 16px; }
-.dialog { background: linear-gradient(var(--lc-sheet), var(--lc-sheet)), var(--primary-background-color, #fff); color: var(--lc-text); width: min(560px, 100%); max-height: min(86vh, 800px); display: flex; flex-direction: column; border: 1px solid var(--lc-line); border-radius: 14px; overflow: hidden; }
-.dialog header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--lc-line); }
-.dialog header h2 { margin: 0; font-size: 18px; font-weight: 500; }
-.dialog .body { padding: 8px 16px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 1000; display: grid; place-items: center; padding: 16px; animation: fade .15s ease both; }
+@keyframes fade { from { opacity: 0; } }
+.dialog { background: linear-gradient(var(--lc-sheet), var(--lc-sheet)), var(--primary-background-color, #fff); color: var(--lc-text); width: min(600px, 100%); max-height: min(88vh, 860px); display: flex; flex-direction: column;
+  border: 1px solid var(--lc-line); border-radius: 20px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.4); animation: rise .2s ease both; }
+.dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 10px 10px 20px; border-bottom: 1px solid var(--lc-line); }
+.dialog header h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+.dialog .body { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--lc-line); }
-.field { display: flex; flex-direction: column; gap: 4px; }
-.field > label, .field > .lbl { font-size: 14px; color: var(--lc-muted); }
-.field input[type=text], .field input[type=password], .field select, .dialog textarea { width: 100%; padding: 0 10px; border-radius: 10px; border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; }
-.field input[type=text], .field input[type=password], .field select { min-height: 44px; }
-.field option { background: var(--lc-sheet); color: var(--lc-text); }
-.field .help { font-size: 12px; color: var(--lc-muted); }
-.field .warn { font-size: 12px; color: var(--lc-accent-ink); }
+.sec { display: flex; flex-direction: column; gap: 14px; padding: 14px 14px 16px; border-radius: 16px; background: var(--lc-well); border: 1px solid var(--lc-line); }
+.sec > h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--lc-muted); }
+.sec > h3 svg { width: 16px; height: 16px; color: var(--lc-accent-ink); }
+.group { display: flex; flex-direction: column; gap: 14px; }
+.field-row { display: flex; flex-direction: column; gap: 5px; }
+.field-row > label, .field-row > .lbl { font-size: 14px; font-weight: 500; }
+.field-row input[type=text], .field-row input[type=password], .field-row select, .dialog textarea { width: 100%; padding: 0 12px; border-radius: 12px; border: 1px solid var(--lc-control-line); background: var(--lc-field); color: var(--lc-text); font: inherit; font-size: 16px; }
+.field-row input[type=text], .field-row input[type=password], .field-row select { min-height: 44px; }
+.field-row option { background: var(--lc-sheet); color: var(--lc-text); }
+.field-row .help { font-size: 12.5px; line-height: 1.4; color: var(--lc-muted); }
+.field-row .warn { font-size: 12.5px; line-height: 1.4; color: var(--lc-accent-ink); }
 .row { display: flex; align-items: center; gap: 10px; }
 .row input[type=range] { flex: 1; min-height: 44px; accent-color: var(--lc-accent); }
 .row output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; }
 .check input { width: 18px; height: 18px; accent-color: var(--lc-accent); }
-.list { max-height: 190px; overflow-y: auto; border: 1px solid var(--lc-line); border-radius: 10px; padding: 4px 10px; }
+.list { max-height: 190px; overflow-y: auto; border: 1px solid var(--lc-line); border-radius: 12px; padding: 4px 12px; background: var(--lc-field); }
 .list .check small { color: var(--lc-muted); font-size: 12px; }
 .notes { display: flex; flex-direction: column; gap: 10px; }
-.dialog textarea { min-height: 64px; padding: 8px 10px; font-size: 14px; resize: vertical; }
-.list textarea { margin: 0 0 8px; }
-.btn { min-height: 44px; padding: 0 18px; border-radius: var(--lc-control-radius); border: 1px solid var(--lc-control-line); background: transparent; }
-@media (hover: hover) { .btn:hover { background: var(--lc-hover); } }
+.dialog textarea { min-height: 64px; padding: 9px 12px; font-size: 14px; line-height: 1.4; resize: vertical; }
+.list textarea { margin: 0 0 8px; background: none; }
+.btn { min-height: 44px; padding: 0 20px; border-radius: var(--lc-pill); border: 0; background: none; box-shadow: inset 0 0 0 1px var(--lc-control-line); font-weight: 500; transition: background .15s ease; }
+@media (hover: hover) { .btn:hover:not(:disabled) { background: var(--lc-hover); } }
 .btn:active:not(:disabled) { background: var(--lc-press); }
-.btn.primary { background: var(--lc-accent-fill); border-color: var(--lc-accent-line); color: var(--lc-accent-ink); }
-.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { background: var(--lc-accent); color: var(--lc-on-accent); box-shadow: none; }
+@media (hover: hover) { .btn.primary:hover:not(:disabled) { background: var(--lc-accent); filter: brightness(1.1); } }
+.btn:disabled { opacity: .5; }
 .formerr { color: var(--lc-error-ink); font-size: 14px; }
+.formerr:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition-duration: .01s !important; } }
 `;
 
+/* Stroke icons on a 24 px grid (2 px, round caps). "solid" ones are filled shapes. */
 const ICONS = {
-  gear: "M12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5m7.43-2.53c.04-.32.07-.64.07-.97s-.03-.66-.07-1l2.11-1.63a.5.5 0 0 0 .12-.64l-2-3.46a.5.5 0 0 0-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.38-2.65A.49.49 0 0 0 14 2h-4a.49.49 0 0 0-.49.42l-.38 2.65a7.3 7.3 0 0 0-1.69.98l-2.49-1a.5.5 0 0 0-.61.22l-2 3.46a.5.5 0 0 0 .12.64L4.57 11c-.04.34-.07.67-.07 1s.03.65.07.97l-2.11 1.66a.5.5 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.05.24.26.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65a7.3 7.3 0 0 0 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46a.5.5 0 0 0-.12-.64z",
-  mic: "M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3m5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z",
-  send: "M2.01 21 23 12 2.01 3 2 10l15 2-15 2z",
-  stop: "M6 6h12v12H6z",
-  close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
-  history: "M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.95 8.95 0 0 0 13 21a9 9 0 0 0 0-18m-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8z",
-  fresh: "M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2m-3 9h-4v4h-2v-4H7V9h4V5h2v4h4z",
+  gear: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  mic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3",
+  send: "M12 19V5M5 12l7-7 7 7",
+  stop: "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
+  close: "M18 6 6 18M6 6l12 12",
+  history: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2",
+  fresh: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v6M9 10h6",
+  chevron: "m6 9 6 6 6-6",
+  right: "m9 18 6-6-6-6",
+  retry: "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
+  undo: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+  alert: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3zM12 9v4M12 17h.01",
+  pin: "M20 10c0 4.99-5.54 10.19-7.4 11.8a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0zM12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  power: "M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04",
+  moon: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
+  sunrise: "M12 2v8M4.93 10.93l1.41 1.41M2 18h2M20 18h2M19.07 10.93l-1.41 1.41M22 22H2M8 6l4-4 4 4M16 18a4 4 0 0 0-8 0",
+  music: "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  film: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4",
+  flame: "M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z",
+  rain: "M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M16 14v6M8 14v6M12 16v6",
+  snow: "M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5",
+  star: "M12 2.5l2.9 5.88 6.5.95-4.7 4.58 1.1 6.47L12 17.33l-5.8 3.05 1.1-6.47-4.7-4.58 6.5-.95z",
+  ghost: "M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z",
+  focus: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+  bulb: "M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4",
+  spark: "M12 3l1.9 5.6a2 2 0 0 0 1.5 1.5L21 12l-5.6 1.9a2 2 0 0 0-1.5 1.5L12 21l-1.9-5.6a2 2 0 0 0-1.5-1.5L3 12l5.6-1.9a2 2 0 0 0 1.5-1.5z",
+  plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+};
+const SOLID_ICONS = new Set(["stop"]);
+
+/* Icon of a context suggestion, by the phrase key the server sends with it. */
+const SUGGESTION_ICONS = {
+  all_off: "power", movie: "film", music: "music", party: "music", lights_on: "bulb", wind_down: "moon", night_light: "moon",
+  wake: "sunrise", fresh: "sun", gloomy: "sun", focus: "focus", cozy: "flame", rain_cozy: "rain", snow_cozy: "snow",
+  advent: "star", halloween: "ghost", bright: "sun",
 };
 
 function icon(name) {
@@ -659,8 +885,9 @@ function icon(name) {
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
+  if (SOLID_ICONS.has(name)) svg.setAttribute("class", "solid");
   const p = document.createElementNS(NS, "path");
-  p.setAttribute("d", ICONS[name]);
+  p.setAttribute("d", ICONS[name] || ICONS.spark);
   svg.append(p);
   return svg;
 }
@@ -708,6 +935,10 @@ class LightCompanionCard extends HTMLElement {
     this._onFsVv = () => this._fitFullscreen();
     this._sugError = false;
     this._voiceHinted = false;
+    this._lampsOpen = false;
+    this._lampData = [];
+    this._nowSig = "";
+    this._actSig = "";
     this.attachShadow({ mode: "open" });
   }
 
@@ -767,10 +998,9 @@ class LightCompanionCard extends HTMLElement {
   /* Light or dark follows from the text color: the theme does not say it reliably. */
   _syncTone() {
     if (!this._connected) return;
-    const color = getComputedStyle(this).color;
-    const scale = color.startsWith("color(") ? 255 : 1; // color(srgb 0..1) after a color-mix()
-    const [r, g, b] = (color.match(/[\d.]+/g) || [0, 0, 0]).map((v) => Number(v) * scale);
-    this.dataset.tone = 0.299 * r + 0.587 * g + 0.114 * b > 140 ? "dark" : "light";
+    this.dataset.tone = luma(getComputedStyle(this).color) > 140 ? "dark" : "light";
+    // Text on the accent color (send button, primary button): dark on a light accent, else white.
+    if (this._elProbe) this.style.setProperty("--lc-on-accent-auto", luma(getComputedStyle(this._elProbe).color) > 150 ? "#1d1500" : "#fff");
   }
 
   _connChanged(hass) { return hass?.connection !== this._conn; }
@@ -793,24 +1023,25 @@ class LightCompanionCard extends HTMLElement {
     if (u) { try { u(); } catch (_e) { /* connection gone */ } }
   }
 
+  /* Rooms and settings load side by side, then the chat and the suggestions: the card is
+     ready after two round trips instead of four. */
   async _loadAreas() {
     if (!this._hass) return;
-    try {
-      const res = await this._hass.callWS({ type: "lightcompanion/areas" });
-      this._areas = Array.isArray(res?.areas) ? res.areas : [];
+    const [rooms, settings] = await Promise.allSettled([
+      this._hass.callWS({ type: "lightcompanion/areas" }),
+      this._hass.callWS({ type: "lightcompanion/settings/get" }),
+    ]);
+    if (rooms.status === "fulfilled") {
+      this._areas = Array.isArray(rooms.value?.areas) ? rooms.value.areas : [];
       this._loadError = null;
-    } catch (err) {
+    } else {
       this._areas = [];
-      this._loadError = errorCode(err);
+      this._loadError = errorCode(rooms.reason);
       this._scheduleRetry();
     }
     this._areasLoaded = true;
-    try {
-      const s = await this._hass.callWS({ type: "lightcompanion/settings/get" });
-      this._defaultArea = s?.settings?.default_area || null;
-    } catch (_e) { /* optional */ }
-    await this._loadHistory();
-    await this._loadSuggestions();
+    if (settings.status === "fulfilled") this._defaultArea = settings.value?.settings?.default_area || null; // optional
+    await Promise.all([this._loadHistory(), this._loadSuggestions()]);
     this._renderAll();
   }
 
@@ -858,8 +1089,11 @@ class LightCompanionCard extends HTMLElement {
       if (this._thread.length) return;
       const turns = Array.isArray(res?.turns) ? res.turns : [];
       for (const turn of turns) {
-        this._thread.push({ role: "user", text: String(turn.user || ""), err: false, tag: "" });
-        this._thread.push({ role: "bot", text: String(turn.reply || "…"), err: turn.outcome === "failed", tag: turn.outcome === "applied" ? this._roomTag(turn.rooms) : "" });
+        const applied = turn.outcome === "applied";
+        const rooms = Array.isArray(turn.rooms) ? turn.rooms : [];
+        this._thread.push({ role: "user", text: String(turn.user || ""), err: false });
+        this._thread.push({ role: "bot", text: String(turn.reply || "…"), err: turn.outcome === "failed", applied,
+          areas: applied ? rooms : [], kind: lookKind(turn.looks), looks: applied ? this._looks(turn.looks, rooms) : [] });
       }
       const last = turns[turns.length - 1];
       this._quick = last?.outcome === "asked" && Array.isArray(last.suggestions) ? last.suggestions : [];
@@ -925,11 +1159,6 @@ class LightCompanionCard extends HTMLElement {
 
   _areaName(areaId) { return this._areas.find((a) => a.area_id === areaId)?.name || areaId; }
 
-  _roomTag(areaIds) {
-    const names = (areaIds || []).filter((a) => this._areas.some((x) => x.area_id === a)).map((a) => this._areaName(a));
-    return names.length ? `→ ${names.join(", ")}` : "";
-  }
-
   _selLights() {
     const focus = this._focusAreas();
     return this._areas.filter((a) => !focus.length || focus.includes(a.area_id)).flatMap((a) => a.lights || []).filter((l) => !l.excluded);
@@ -949,49 +1178,67 @@ class LightCompanionCard extends HTMLElement {
     const root = this.shadowRoot;
     root.append(h("style", { text: STYLE }));
 
+    // stage: orb, room, lamps, what runs
+    this._elHalo = h("div", { class: "halo" });
+    this._elRing = h("div", { class: "ring" });
+    this._elOrb = h("div", { class: "orb", role: "img" });
+    this._elOrbWrap = h("div", { class: "orbwrap" }, this._elRing, this._elOrb);
     this._elWhere = h("div", { class: "where" });
     this._elCount = h("span", { class: "count" });
-    this._elSep = h("span", { class: "sep", "aria-hidden": "true", text: "·" });
-    this._elState = h("span", { class: "state" });
-    this._elDots = h("div", { class: "dots" });
-    const info = h("div", { class: "info" }, this._elWhere, h("div", { class: "sub" }, this._elCount, this._elSep, this._elState), this._elDots);
+    this._elDots = h("div", { class: "dots", "aria-hidden": "true" });
+    this._elLampsBtn = h("button", { class: "lampsbtn", type: "button", "aria-expanded": "false", "aria-controls": "lamps", disabled: true, onclick: () => this._toggleLamps() },
+      h("span", { class: "line" }, this._elCount, icon("chevron")), this._elDots);
+    this._elLampsBtn.querySelector("svg").setAttribute("class", "chev");
+    this._elMeter = h("div", { class: "meter tip-l", hidden: true });
+    const info = h("div", { class: "info" }, this._elWhere, this._elLampsBtn, this._elMeter);
     this._elNew = h("button", { class: "iconbtn newchat", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
     this._elGear = h("button", { class: "iconbtn gear-btn", type: "button", hidden: true, onclick: () => this._openSettings() }, icon("gear"));
-    this._elMeter = h("div", { class: "meter", hidden: true });
-    const tools = h("div", { class: "tools" }, h("div", { class: "row" }, this._elNew, this._elGear), this._elMeter);
-    this._elHalo = h("div", { class: "halo" });
-    this._elOrb = h("div", { class: "orb", role: "img" });
-    const orbwrap = h("div", { class: "orbwrap" }, this._elHalo, this._elOrb);
-    this._elStatus = h("div", { class: "status", "aria-live": "polite" });
-    const side = h("div", { class: "side" }, orbwrap, info, tools, this._elStatus);
+    const tools = h("div", { class: "tools" }, this._elNew, this._elGear);
+    this._elLamps = h("div", { class: "lamps", id: "lamps", role: "group", hidden: true });
+    this._elNow = h("div", { class: "now" }); // no live region: the time left would be read out every minute
+    // The glow stays on the stage: its own clip box, so tooltips of the stage are not cut.
+    const side = h("div", { class: "side" }, h("div", { class: "glow", "aria-hidden": "true" }, this._elHalo),
+      h("div", { class: "head" }, this._elOrbWrap, info, tools), this._elLamps, this._elNow);
 
+    // chat: the log and the composer (one pill: field, voice, send)
     this._elMsgs = h("div", { class: "msgs", role: "log", "aria-live": "polite" });
-
+    // A log that sits at its end stays there when its box changes size (a tile appears on
+    // the stage, the keyboard opens): the newest message is never pushed out of view.
+    this._pinned = true;
+    this._elMsgs.addEventListener("scroll", () => { this._pinned = atEnd(this._elMsgs); }, { passive: true });
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => { if (this._pinned) this._elMsgs.scrollTop = this._elMsgs.scrollHeight; }).observe(this._elMsgs);
+    }
     this._elInput = h("input", { type: "text", enterkeyhint: "send", autocomplete: "off", autocapitalize: "sentences",
+      oninput: () => this._updateComposer(),
+      onkeydown: (e) => this._inputKey(e),
       onfocus: () => this._startKeyboard(), onblur: () => setTimeout(() => { if (this.shadowRoot.activeElement !== this._elInput) this._endKeyboard(); }, 200) });
-    this._elMic = h("button", { class: "iconbtn tip-up", type: "button", onclick: () => this._toggleVoice() }, icon("mic"));
-    this._elSend = h("button", { class: "iconbtn primary tip-up", type: "submit",
+    this._elMic = h("button", { class: "cbtn mic tip-up", type: "button", onclick: () => this._toggleVoice() }, icon("mic"));
+    this._elSend = h("button", { class: "cbtn send tip-up", type: "submit", disabled: true,
       onmousedown: (e) => e.preventDefault() }, icon("send")); // the field keeps the focus, the keyboard stays open
     // mousedown would focus the inline field; the click that follows opens the full-screen chat
     // and focuses the field there, inside the same user gesture, so the keyboard opens with it.
     this._elForm = h("form", { class: "composer",
       onmousedown: (e) => { if (this._opensFullscreen(e)) e.preventDefault(); },
       onclick: (e) => { if (this._opensFullscreen(e)) this._openFullscreen(); },
-      onsubmit: (e) => { e.preventDefault(); this._send(this._elInput.value); } }, this._elInput, this._elMic, this._elSend);
+      onsubmit: (e) => { e.preventDefault(); this._send(this._elInput.value); } },
+      h("div", { class: "field" }, this._elInput, this._elMic, this._elSend));
 
     this._elChat = h("div", { class: "chat" }, this._elMsgs, this._elForm);
     this._elCard = h("ha-card", {}, side, this._elChat);
     this._elModal = h("div", {});
+    this._elProbe = h("span", { class: "probe", "aria-hidden": "true" });
 
+    this._elFsOrb = h("div", { class: "fsorb", "aria-hidden": "true" });
     this._elFsCount = h("div", { class: "sub" });
     this._elFsNew = h("button", { class: "iconbtn", type: "button", hidden: true, onclick: () => this._newChat() }, icon("fresh"));
     this._elFsClose = h("button", { class: "iconbtn", type: "button", onclick: () => this._closeFullscreen() }, icon("close"));
-    const header = h("header", {}, h("div", { class: "titles" }, h("h2", { text: "Light Companion" }), this._elFsCount), this._elFsNew, this._elFsClose);
+    const header = h("header", {}, this._elFsOrb, h("div", { class: "titles" }, h("h2", { text: "Light Companion" }), this._elFsCount), this._elFsNew, this._elFsClose);
     this._fsNative = typeof window.HTMLDialogElement === "function" && typeof HTMLDialogElement.prototype.showModal === "function";
     this._elFs = this._fsNative
       ? h("dialog", { class: "fs", "aria-label": "Light Companion", onclose: () => this._closeFullscreen() }, header)
       : h("div", { class: "fs plain", role: "dialog", "aria-modal": "true", "aria-label": "Light Companion", hidden: true, onkeydown: (e) => this._fsKey(e) }, header);
-    root.append(this._elCard, this._elModal, this._elFs);
+    root.append(this._elCard, this._elModal, this._elFs, this._elProbe);
   }
 
   _renderAll() {
@@ -1008,6 +1255,7 @@ class LightCompanionCard extends HTMLElement {
     this._elGear.dataset.tip = t("settings");
     this._elNew.setAttribute("aria-label", t("newChat"));
     this._elNew.dataset.tip = t("newChat");
+    this._elLamps.setAttribute("aria-label", t("lamps"));
     for (const [el, key] of [[this._elFsNew, "newChat"], [this._elFsClose, "closeChat"]]) {
       el.setAttribute("aria-label", t(key));
       el.dataset.tip = t(key);
@@ -1016,6 +1264,7 @@ class LightCompanionCard extends HTMLElement {
     this._syncTone();
     this._updateGear();
     this._renderMessages();
+    this._nowSig = "";
     this._renderStatus();
     this._lastSig = "";
     this._updateColors();
@@ -1034,8 +1283,10 @@ class LightCompanionCard extends HTMLElement {
     return this._voice ? t("listening") : t("placeholder");
   }
 
+  /* Send lights up once there is something to send. */
   _updateComposer() {
-    this._elSend.disabled = this._busy || !this._areas.length;
+    if (!this._built) return;
+    this._elSend.disabled = this._busy || !this._areas.length || !this._elInput.value.trim();
     this._elInput.disabled = !this._areas.length;
   }
 
@@ -1203,42 +1454,120 @@ class LightCompanionCard extends HTMLElement {
     const t = makeT(this._hass);
     const lights = this._selLights();
     const focus = this._focusAreas();
-    const data = lights.map((l) => ({ info: l, ...lightColor(this._hass?.states?.[l.entity_id]) }));
     const states = this._hass?.states || {};
+    const data = lights.map((l) => ({ info: l, state: states[l.entity_id], ...lightColor(states[l.entity_id]) }));
     const excluded = new Set(this._areas.flatMap((a) => a.lights || []).filter((l) => l.excluded).map((l) => l.entity_id));
     const on = countLightsOn(lights, states, excluded);
-    const sig = makeLang(this._hass) + focus.join(",") + "|" + on + "|" + data.map((d) => `${d.on}${d.rgb}${d.weight.toFixed(2)}`).join(";");
+    const sig = makeLang(this._hass) + focus.join(",") + "|" + on + "|" + data.map((d) => `${d.info.entity_id}${d.state?.state}${d.rgb}${d.weight.toFixed(2)}`).join(";");
     if (sig === this._lastSig) return;
     this._lastSig = sig;
-    const where = !this._areas.length ? "" : focus.length ? focus.map((a) => this._areaName(a)).join(", ") : t("wholeHome");
+    const where = !this._areas.length ? "Light Companion" : focus.length ? focus.map((a) => this._areaName(a)).join(", ") : t("wholeHome");
     this._elWhere.textContent = where;
     const avg = averageColor(data);
     const col = css(avg.rgb);
     this._elOrb.style.backgroundColor = col;
-    this._elOrb.style.opacity = avg.anyOn ? "1" : ".4";
+    this._elOrb.style.opacity = avg.anyOn ? "1" : ".45";
     this._elOrb.style.setProperty("--col", col);
     this._elOrb.style.setProperty("--lvl", avg.level.toFixed(2));
     this._elOrb.classList.toggle("off", !avg.anyOn);
     this._elHalo.style.backgroundColor = col;
-    this._elHalo.style.opacity = avg.anyOn ? String(0.22 + avg.level * 0.28) : "0";
+    this._elHalo.style.opacity = avg.anyOn ? String(0.16 + avg.level * 0.26) : "0";
+    this._elFsOrb.style.backgroundColor = col;
+    this._elFsOrb.style.opacity = avg.anyOn ? "1" : ".45";
     const count = !this._areas.length ? "" : on === 0 ? t("allOff") : on === 1 ? t("lightsOnOne") : t("lightsOnMany").replace("{n}", String(on));
     this._elCount.textContent = count;
-    this._elFsCount.textContent = [where, count].filter(Boolean).join(" · ");
+    this._elFsCount.textContent = this._areas.length ? [where, count].filter(Boolean).join(" · ") : "";
     this._elOrb.setAttribute("aria-label", [where, count].filter(Boolean).join(": "));
     // One dot per lamp, in step with the count: a group only shows when it is all there is.
     const lamps = data.filter((d) => !d.info.is_group);
-    const dots = lamps.length ? lamps : data;
-    this._elDots.hidden = dots.length > MAX_DOTS || !dots.length;
-    this._elDots.replaceChildren(...dots.slice(0, MAX_DOTS).map((d) => h("span", {
-      class: "dot tip-up tip-c" + (d.on ? "" : " off"),
+    const shown = lamps.length ? lamps : data;
+    this._lampData = shown;
+    this._elDots.hidden = shown.length > MAX_DOTS || !shown.length;
+    this._elDots.replaceChildren(...shown.slice(0, MAX_DOTS).map((d) => h("span", {
+      class: "dot" + (d.on ? "" : " off"),
       style: d.on ? `background-color:${css(d.rgb)};box-shadow:0 0 8px ${css(d.rgb)}` : null,
-      "data-tip": d.info.name || d.info.entity_id,
-      "aria-label": d.info.name || d.info.entity_id,
-      role: "img",
     })));
+    this._elLampsBtn.disabled = !shown.length;
+    this._elLampsBtn.setAttribute("aria-label", [count, t("lamps")].filter(Boolean).join(" · "));
+    if (!shown.length && this._lampsOpen) this._toggleLamps(false);
+    this._renderLamps();
+  }
+
+  /* ---- lamps ---- */
+
+  _toggleLamps(open = !this._lampsOpen) {
+    this._lampsOpen = !!open && !!this._lampData?.length;
+    this._elLampsBtn.setAttribute("aria-expanded", String(this._lampsOpen));
+    this._elLamps.hidden = !this._lampsOpen;
+    this._lampKeys = null;
+    this._renderLamps();
+  }
+
+  /* The rows stay while the same lamps are shown, so a focused row keeps the focus when a
+     color changes; only swatch and value are updated. */
+  _renderLamps() {
+    if (!this._built || !this._lampsOpen) return;
+    const t = makeT(this._hass);
+    const list = this._lampData || [];
+    const keys = makeLang(this._hass) + list.map((d) => d.info.entity_id).join(",");
+    if (keys !== this._lampKeys) {
+      this._lampKeys = keys;
+      this._lampRows = new Map();
+      this._elLamps.replaceChildren(...list.map((d) => {
+        const sw = h("span", { class: "sw" });
+        const val = h("span", { class: "val" });
+        const id = d.info.entity_id;
+        this._lampRows.set(id, { sw, val });
+        return h("button", { class: "lamp", type: "button", onclick: () => this._moreInfo(id) },
+          sw, h("span", { class: "nm", text: d.info.name || id }), val, icon("right"));
+      }));
+    }
+    for (const d of list) {
+      const row = this._lampRows.get(d.info.entity_id);
+      if (!row) continue;
+      row.sw.classList.toggle("off", !d.on);
+      row.sw.style.backgroundColor = d.on ? css(d.rgb) : "";
+      row.sw.style.boxShadow = d.on ? `0 0 8px ${css(d.rgb)}` : "";
+      const bri = d.state?.attributes?.brightness;
+      row.val.textContent = d.on
+        ? typeof bri === "number" ? `${Math.max(1, Math.round(bri / 2.55))} %` : t("lampOn")
+        : d.state && d.state.state !== "off" ? t("lampGone") : t("lampOff");
+    }
+  }
+
+  /* Home Assistant's own dialog for one light: brightness, color, on and off. */
+  _moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
 
   /* ---- status ---- */
+
+  _leftText(until) {
+    if (Number.isNaN(until)) return "";
+    const t = makeT(this._hass);
+    const min = Math.max(1, Math.ceil((until - Date.now()) / 60000));
+    return min >= 120 ? t("leftH").replace("{n}", String(Math.round(min / 60))) : t("left").replace("{n}", String(min));
+  }
+
+  /* One running room as a tile: its colors, what plays, what it follows. */
+  _tileData(area) {
+    const t = makeT(this._hass);
+    const eng = this._status.engine[area] || {};
+    const off = eng.action === "off";
+    const key = `p.${eng.pattern}`;
+    const bits = [off ? t("lightsOff") : t(key) !== key ? t(key) : eng.pattern || ""];
+    if (!off && typeof eng.brightness_pct === "number") bits.push(`${Math.round(eng.brightness_pct)} %`);
+    if (eng.source === "music") {
+      const title = this._status.planner?.follow?.[area]?.track?.title;
+      bits.push(`${t("sourceMusic")}${title ? ` — ${title}` : ""}`);
+    }
+    const cols = off ? [] : runColors(eng).slice(0, MAX_SWATCHES);
+    return {
+      area, off, cols, name: this._areaName(area), base: bits.filter(Boolean).join(" · "),
+      live: !off && !!eng.pattern && eng.pattern !== "static",
+      since: eng.since ? Date.parse(eng.since) : NaN, until: eng.until ? Date.parse(eng.until) : NaN,
+    };
+  }
 
   _renderStatus() {
     if (!this._built) return;
@@ -1247,41 +1576,66 @@ class LightCompanionCard extends HTMLElement {
     const planner = this._status.planner || {};
     const follow = running.map((a) => planner.follow?.[a]).find(Boolean);
     const ai = planner.ai;
-    const items = [];
-    const active = running.length > 0;
     const focus = this._focusAreas();
-    this._elOrb.classList.toggle("running", running.some((a) => !focus.length || focus.includes(a)));
+    const inFocus = running.filter((a) => !focus.length || focus.includes(a));
+    this._elOrbWrap.classList.toggle("running", inFocus.length > 0);
+    // The ring around the orb carries the colors of what runs in the rooms in focus.
+    const ring = inFocus.flatMap((a) => runColors(this._status.engine[a])).slice(0, MAX_SWATCHES).map(css);
+    if (ring.length > 1) this._elRing.style.setProperty("--ring", [...ring, ring[0]].join(", "));
+    else if (ring.length) this._elRing.style.setProperty("--ring", `${ring[0]}, transparent 72%, ${ring[0]}`);
+    else this._elRing.style.removeProperty("--ring");
 
-    const pills = [];
-    for (const area of running.slice(0, MAX_STATUS_ROOMS)) {
-      const eng = this._status.engine[area];
-      const pat = eng.action === "off" ? t("lightsOff") : t(`p.${eng.pattern}`) !== `p.${eng.pattern}` ? t(`p.${eng.pattern}`) : eng.pattern || "";
-      let label = `${this._areaName(area)}: ${pat}`;
-      if (eng.source === "music") {
-        const title = planner.follow?.[area]?.track?.title;
-        label += ` · ${t("sourceMusic")}${title ? ` — ${title}` : ""}`;
+    const tiles = running.slice(0, MAX_STATUS_ROOMS).map((a) => this._tileData(a));
+    const rl = !!(follow && (follow.rate_limited || follow.status === "rate_limited" || follow.error === "rate_limited"));
+    const sig = JSON.stringify([makeLang(this._hass), running.length, rl, tiles.map((x) => [x.area, x.name, x.base, x.cols, x.off, x.live, Number.isNaN(x.until)])]);
+    if (sig !== this._nowSig) {
+      // Rebuilt only when what runs changes: a focused stop button keeps its focus between pushes.
+      this._nowSig = sig;
+      this._tiles = new Map();
+      const nodes = tiles.map((x) => {
+        const sw = h("div", { class: "sw" + (x.off || !x.cols.length ? " dark" : "") + (x.live ? " live" : ""), "aria-hidden": "true" }, x.off ? icon("power") : !x.cols.length ? icon("spark") : null);
+        if (x.cols.length) {
+          const stops = x.cols.length > 1 ? x.cols : [x.cols[0], shade(x.cols[0], 0.6)];
+          sw.style.backgroundColor = css(x.cols[0]);
+          sw.style.backgroundImage = `linear-gradient(135deg, ${stops.map(css).join(", ")})`;
+        }
+        const t2 = h("div", { class: "t2" });
+        const fill = h("i");
+        const stop = h("button", { class: "iconbtn stop tip-up", type: "button", "aria-label": `${t("stop")}: ${x.name}`, "data-tip": t("stop"), onclick: () => this._stop(x.area) }, icon("stop"));
+        this._tiles.set(x.area, { t2, fill });
+        return h("div", { class: "tile" }, sw, h("div", { class: "tx" }, h("div", { class: "t1", text: x.name }), t2), stop,
+          Number.isNaN(x.until) ? null : h("div", { class: "bar", "aria-hidden": "true" }, fill));
+      });
+      if (running.length > 1) {
+        const extra = running.length - tiles.length;
+        nodes.push(h("div", { class: "foot" }, extra > 0 ? h("span", { text: t("more").replace("{n}", String(extra)) }) : null,
+          h("button", { class: "textbtn", type: "button", onclick: () => this._stop() }, t("stopAll"))));
       }
-      const end = eng.until ? Date.parse(eng.until) : NaN;
-      if (!Number.isNaN(end)) label += ` · ${t("left").replace("{n}", String(Math.max(1, Math.ceil((end - Date.now()) / 60000))))}`;
-      pills.push(h("span", { class: "pill live", text: label }));
+      if (rl) nodes.push(h("div", { class: "warnline" }, icon("alert"), h("span", { text: t("rateLimitedNote") })));
+      this._elNow.replaceChildren(...nodes);
     }
-    if (running.length > MAX_STATUS_ROOMS) pills.push(h("span", { class: "pill", text: `+${running.length - MAX_STATUS_ROOMS}` }));
-    const rl = follow && (follow.rate_limited || follow.status === "rate_limited" || follow.error === "rate_limited");
-    if (rl) pills.push(h("span", { class: "pill warn", text: t("rateLimitedNote") }));
-    if (pills.length) items.push(h("div", { class: "pills" }, pills));
-    if (active) {
-      items.push(h("button", { class: "stopbtn", type: "button", onclick: () => this._stop() }, icon("stop"), t("stop")));
+    // Time left and progress move on with every push (the server sends one every 10 s).
+    for (const x of tiles) {
+      const refs = this._tiles?.get(x.area);
+      if (!refs) continue;
+      refs.t2.textContent = [x.base, this._leftText(x.until)].filter(Boolean).join(" · ");
+      if (!Number.isNaN(x.until) && !Number.isNaN(x.since) && x.until > x.since) {
+        refs.fill.style.width = `${(clamp((Date.now() - x.since) / (x.until - x.since), 0, 1) * 100).toFixed(1)}%`;
+      }
     }
-    this._elStatus.replaceChildren(...items);
-    // Idle is a quiet line under the room name, not a pill.
-    this._elState.textContent = active || !this._areas.length ? "" : t("idle");
-    this._elSep.hidden = active || !this._areas.length;
+    // "Reset" under the last answer depends on what still runs.
+    const act = running.join(",");
+    if (act !== this._actSig) {
+      this._actSig = act;
+      const last = this._thread[this._thread.length - 1];
+      if (last?.applied && !this._busy) this._renderMessages();
+    }
     // The AI budget is a detail: it only shows up when it is nearly used.
     const share = ai && typeof ai.used === "number" && ai.limit > 0 ? ai.used / ai.limit : 0;
     this._elMeter.hidden = share < METER_FROM;
     if (share >= METER_FROM) {
       this._elMeter.textContent = `${t("aiShort")} ${ai.used}/${ai.limit}`;
-      this._elMeter.className = `meter ${share >= 1 ? "bad" : "warn"}`;
+      this._elMeter.className = `meter tip-l ${share >= 1 ? "bad" : "warn"}`;
       this._elMeter.dataset.tip = t("aiBudgetTip");
       this._elMeter.setAttribute("aria-label", `${t("aiBudgetTip")}: ${ai.used}/${ai.limit}`);
     }
@@ -1289,17 +1643,18 @@ class LightCompanionCard extends HTMLElement {
     this._updateColors();
   }
 
-  async _stop() {
-    for (const area of this._activeAreas()) {
-      try { await this._hass.callWS({ type: "lightcompanion/stop", area_id: area }); }
+  /* Stop one room, or every running one. */
+  async _stop(area) {
+    for (const id of area ? [area] : this._activeAreas()) {
+      try { await this._hass.callWS({ type: "lightcompanion/stop", area_id: id }); }
       catch (err) { this._push("bot", this._errText(errorCode(err)), true); }
     }
   }
 
   /* ---- chat ---- */
 
-  _push(role, text, isErr = false, tag = "") {
-    this._thread.push({ role, text, err: isErr, tag });
+  _push(role, text, isErr = false, extra = {}) {
+    this._thread.push({ role, text, err: isErr, at: performance.now(), ...extra });
     this._renderMessages(role === "user");
   }
 
@@ -1321,54 +1676,189 @@ class LightCompanionCard extends HTMLElement {
     return t(k) !== k ? t(k) : t("err.generic");
   }
 
+  _greeting() {
+    const t = makeT(this._hass);
+    const hour = new Date().getHours();
+    const hello = t(hour >= 5 && hour < 11 ? "helloMorning" : hour >= 11 && hour < 17 ? "helloDay" : "helloEvening");
+    const name = String(this._hass?.user?.name || "").trim().split(/\s+/)[0] || "";
+    return name && name.length <= MAX_NAME ? `${hello}, ${name}` : hello;
+  }
+
+  /* One applied look: swatches, a few facts (pattern, brightness, duration). */
+  _lookItem(look) {
+    const t = makeT(this._hass);
+    const bits = [];
+    const mins = Number(look.duration_min);
+    const span = mins > 0 ? (mins >= 120 ? `${Number((mins / 60).toFixed(1)).toLocaleString(makeLang(this._hass))} h` : `${Math.max(1, Math.round(mins))} min`) : "";
+    if (look.action === "stop") return { colors: [], bits: [t("stopped")] };
+    if (look.action === "off") return { colors: [], bits: [t("lightsOff"), span].filter(Boolean) };
+    if (look.action !== "apply") return null;
+    const key = `p.${look.pattern}`;
+    if (look.pattern && look.pattern !== "static") bits.push(t(key) !== key ? t(key) : String(look.pattern));
+    if (typeof look.brightness_pct === "number") bits.push(`${Math.round(look.brightness_pct)} %`);
+    if (look.follow_music) bits.push(t("sourceMusic"));
+    if (span) bits.push(span);
+    return { colors: runColors(look).slice(0, MAX_SWATCHES).map(css), bits };
+  }
+
+  /* What an answer applied, one row per group of rooms that got the same look. */
+  _looks(raw, areaIds) {
+    const groups = new Map();
+    for (const item of Array.isArray(raw) ? raw : []) {
+      if (!item || typeof item !== "object") continue;
+      const { area, ...look } = item;
+      const key = JSON.stringify(look);
+      if (!groups.has(key)) groups.set(key, { look, areas: [] });
+      if (this._areas.some((x) => x.area_id === area)) groups.get(key).areas.push(area);
+    }
+    const out = [];
+    for (const { look, areas } of groups.values()) {
+      const row = this._lookItem(look);
+      if (row) out.push({ ...row, rooms: areas.map((a) => this._areaName(a)).join(", ") });
+    }
+    if (!out.length) {
+      // A backend before 1.6 names only the rooms.
+      const rooms = (areaIds || []).filter((a) => this._areas.some((x) => x.area_id === a)).map((a) => this._areaName(a)).join(", ");
+      if (rooms) out.push({ colors: [], bits: [], rooms });
+    }
+    return out;
+  }
+
+  _lookRow(look) {
+    return h("div", { class: "did" },
+      look.colors.length ? h("span", { class: "sws", "aria-hidden": "true" }, look.colors.map((c) => h("i", { style: `background:${c}` }))) : null,
+      look.bits.map((b) => h("span", { class: "bit", text: b })),
+      look.rooms ? h("span", { class: "rooms" }, icon("pin"), h("span", { text: look.rooms })) : null);
+  }
+
+  _chip(label, onclick, glyph, cls = "") {
+    return h("div", { class: `chip ${glyph ? "" : "plain"} ${cls}`.trim() },
+      h("button", { class: "sug", type: "button", onclick }, glyph ? icon(glyph) : null, h("span", { text: label })));
+  }
+
+  _emptyState() {
+    const t = makeT(this._hass);
+    const fallback = STRINGS[makeLang(this._hass)].suggestions || [];
+    const sugs = this._sugs?.length ? this._sugs : fallback.map((text, i) => ({ text, kind: "context", key: FALLBACK_KEYS[i] }));
+    return h("div", { class: "empty" },
+      h("div", { class: "hello", text: this._greeting() }),
+      h("div", { class: "hint", text: t("emptyHint") }),
+      this._areas.length > 1 ? h("div", { class: "help", text: t("roomsHint") }) : null,
+      h("div", { class: "sugs" }, sugs.slice(0, MAX_SUGGESTIONS).map((sg) => {
+        const fav = sg.kind === "favorite";
+        return h("div", { class: "chip" + (fav ? " fav" : "") },
+          h("button", { class: "sug" + (fav ? " tip-up tip-l" : ""), type: "button", "data-tip": fav ? t("favTip") : null,
+            onclick: () => this._send(sg.text) }, icon(fav ? "history" : SUGGESTION_ICONS[sg.key] || "spark"), h("span", { text: sg.text })),
+          fav ? h("button", { class: "forget tip-up", type: "button", "aria-label": `${t("forget")}: ${sg.text}`, "data-tip": t("forget"),
+            onclick: (e) => this._forget(sg.text, e.currentTarget) }, icon("close")) : null);
+      })),
+      this._sugError ? h("div", { class: "notice", role: "status" }, icon("alert"), h("span", { text: t("forgetFail") })) : null);
+  }
+
+  /* Under the last answer: the answers the AI offers to its question, a retry after a failed
+     request, or one-tap follow-ups to what was just applied. */
+  _followUps() {
+    const t = makeT(this._hass);
+    const thread = this._thread;
+    const last = thread[thread.length - 1];
+    if (!last || last.role === "user") return null;
+    if (this._quick.length) return h("div", { class: "quick answer" }, this._quick.map((q) => this._chip(q, () => this._send(q))));
+    if (last.err) {
+      const prev = last.retry && !NO_RETRY.has(last.code) ? [...thread].reverse().find((m) => m.role === "user") : null;
+      return prev ? h("div", { class: "quick soft" }, this._chip(t("retry"), () => this._send(prev.text), "retry")) : null;
+    }
+    if (!last.applied || last.kind === "stop") return null;
+    const chips = [];
+    // A tap is a follow-up to this answer, not a wish of its own: it stays out of the suggestions.
+    if (last.kind !== "off") {
+      for (const [key, glyph] of [["brighter", "sun"], ["dimmer", "moon"], ["warmer", "flame"]]) {
+        chips.push(this._chip(t(key), () => this._send(t(key), { remember: false }), glyph));
+      }
+    }
+    // Back to the lights as they were before: the server kept that state, no AI call needed.
+    const live = (last.areas || []).filter((a) => this._status.engine?.[a]?.active);
+    if (live.length) {
+      const chip = this._chip(t("reset"), () => this._reset(live), "undo");
+      const btn = chip.querySelector("button");
+      btn.dataset.tip = t("resetTip");
+      btn.classList.add("tip-up", "tip-l");
+      chips.push(chip);
+    }
+    return chips.length ? h("div", { class: "quick soft" }, chips) : null;
+  }
+
+  /* Stop what the last answer started: the lights return to their state before it. */
+  async _reset(areas) {
+    if (this._busy) return;
+    const t = makeT(this._hass);
+    const live = areas.filter((a) => this._status.engine?.[a]?.active);
+    if (!live.length) { this._push("bot", t("resetNone")); return; }
+    let failed = null;
+    for (const id of live) {
+      try { await this._hass.callWS({ type: "lightcompanion/stop", area_id: id }); }
+      catch (err) { failed = errorCode(err); }
+    }
+    if (failed) this._push("bot", this._errText(failed), true, { code: failed });
+    else this._push("bot", t("resetDone"));
+  }
+
   /* The log follows new messages while it is at its end, or when the user just sent one. */
   _renderMessages(toEnd = false) {
     if (!this._built) return;
-    const end = toEnd || atEnd(this._elMsgs);
+    const end = toEnd || this._pinned || atEnd(this._elMsgs);
     const top = this._elMsgs.scrollTop;
     const t = makeT(this._hass);
     const nodes = [];
+    const notice = (text) => h("div", { class: "notice" }, icon("alert"), h("span", { text }));
     if (this._loadError) {
-      nodes.push(h("div", { class: "notice", text: this._loadError === "not_loaded" || this._loadError === "unknown_command" ? t("notLoaded") : this._errText(this._loadError) }));
+      nodes.push(notice(this._loadError === "not_loaded" || this._loadError === "unknown_command" ? t("notLoaded") : this._errText(this._loadError)));
     } else if (this._areasLoaded && !this._areas.length) {
-      nodes.push(h("div", { class: "notice", text: t("noAreas") }));
+      nodes.push(notice(t("noAreas")));
+    } else if (!this._areasLoaded) {
+      // Placeholder in the shape of the greeting, so nothing jumps when the data arrives.
+      nodes.push(h("div", { class: "skel", "aria-hidden": "true" }, h("i"), h("i"), h("i")));
     }
     const thread = this._thread;
-    if (!thread.length && this._areas.length && !this._busy) {
-      const sugs = this._sugs?.length
-        ? this._sugs
-        : (STRINGS[makeLang(this._hass)].suggestions || []).map((text) => ({ text, kind: "context" }));
-      nodes.push(h("div", { class: "empty" },
-        h("div", { class: "title", text: t("emptyHint") }),
-        this._areas.length > 1 ? h("div", { class: "help", text: t("roomsHint") }) : null,
-        h("div", { class: "sugs" }, sugs.slice(0, MAX_SUGGESTIONS).map((sg) => {
-          const fav = sg.kind === "favorite";
-          return h("div", { class: "chip" + (fav ? " fav" : "") },
-            h("button", { class: "sug" + (fav ? " tip-up tip-l" : ""), type: "button", "data-tip": fav ? t("favTip") : null,
-              onclick: () => this._send(sg.text) }, fav ? icon("history") : null, h("span", { text: sg.text })),
-            fav ? h("button", { class: "forget tip-up", type: "button", "aria-label": `${t("forget")}: ${sg.text}`, "data-tip": t("forget"),
-              onclick: (e) => this._forget(sg.text, e.currentTarget) }, icon("close")) : null);
-        })),
-        this._sugError ? h("div", { class: "notice", role: "status", text: t("forgetFail") }) : null));
-    }
+    if (!thread.length && this._areas.length && !this._busy) nodes.push(this._emptyState());
+    // A message slides in once. The list is drawn anew on every change, so a message that is
+    // still on its way carries on from where it was instead of starting over.
+    const now = performance.now();
+    const rise = (node, at) => {
+      const age = now - (at ?? -Infinity);
+      if (age >= 0 && age < RISE_MS) { node.classList.add("new"); node.style.animationDelay = `-${Math.round(age)}ms`; }
+      return node;
+    };
     for (const m of thread) {
-      nodes.push(h("div", { class: `bubble ${m.role === "user" ? "user" : "bot"}${m.err ? " err" : ""}` },
-        m.text, m.tag ? h("span", { class: "tag", text: m.tag }) : null));
+      const cls = `bubble ${m.role === "user" ? "user" : "bot"}${m.err ? " err" : ""}`;
+      nodes.push(rise(m.err
+        ? h("div", { class: cls }, icon("alert"), h("span", { text: m.text }))
+        : h("div", { class: cls }, m.text, (m.looks || []).map((look) => this._lookRow(look))), m.at));
     }
     if (this._busy) {
-      nodes.push(h("div", { class: "bubble bot typing", role: "status", "aria-label": t("thinking") }, h("span"), h("span"), h("span")));
-    } else if (this._quick.length && thread.length) {
-      // Tap answers to the question the AI just asked.
-      nodes.push(h("div", { class: "quick" }, this._quick.map((q) =>
-        h("div", { class: "chip" }, h("button", { class: "sug", type: "button", onclick: () => this._send(q) }, h("span", { text: q }))))));
+      nodes.push(rise(h("div", { class: "bubble bot typing", role: "status", "aria-label": t("thinking") }, h("span"), h("span"), h("span")), this._busyAt));
+    } else {
+      const follow = this._followUps();
+      if (follow) nodes.push(rise(follow, thread[thread.length - 1]?.at));
     }
+    this._elOrbWrap.classList.toggle("busy", this._busy);
     this._elNew.hidden = this._elFsNew.hidden = !thread.length;
     this._elMsgs.replaceChildren(...nodes);
     this._elMsgs.scrollTop = end ? this._elMsgs.scrollHeight : top;
+    this._pinned = end;
     this._updateComposer();
   }
 
-  async _send(text) {
+  /* Arrow up in the empty field brings the last wish back, to change and send it again. */
+  _inputKey(e) {
+    if (e.key !== "ArrowUp" || e.isComposing || this._elInput.value) return;
+    const prev = [...this._thread].reverse().find((m) => m.role === "user");
+    if (!prev) return;
+    e.preventDefault();
+    this._elInput.value = prev.text;
+    this._updateComposer();
+  }
+
+  async _send(text, opts = {}) {
     text = String(text || "").trim();
     if (!text || !this._areas.length || this._busy) return;
     const hint = this._hint();
@@ -1377,25 +1867,40 @@ class LightCompanionCard extends HTMLElement {
     this._sugError = false;
     this._push("user", text);
     this._busy = true;
-    this._renderMessages();
+    this._busyAt = performance.now();
+    this._renderMessages(true);
     const lang = this._hass?.locale?.language || this._hass?.language;
+    const msg = { type: "lightcompanion/chat", area_id: hint || undefined, text, language: lang || undefined };
+    if (opts.remember === false) msg.remember = false;
     try {
-      const res = await this._hass.callWS({ type: "lightcompanion/chat", area_id: hint || undefined, text, language: lang || undefined });
+      let res;
+      try {
+        res = await this._hass.callWS(msg);
+      } catch (err) {
+        // Between an update and the restart the backend may not know "remember" yet.
+        if (msg.remember === undefined || errorCode(err) !== "invalid_format") throw err;
+        delete msg.remember;
+        res = await this._hass.callWS(msg);
+      }
       this._busy = false;
       if (res?.error) {
         // The server reply already says what went wrong, in the user's language.
-        this._push("bot", res.reply || this._errText(res.error), true);
+        this._push("bot", res.reply || this._errText(res.error), true, { code: res.error, retry: true });
       } else {
-        // The AI chose the rooms: show them and point the orb at them.
+        // The AI chose the rooms: show what it did there and point the orb at them.
         const applied = (res?.areas || []).filter((a) => this._areas.some((x) => x.area_id === a));
+        const raw = Array.isArray(res?.looks) && res.looks.length ? res.looks : res?.plan?.action ? [{ action: res.plan.action }] : [];
         this._quick = Array.isArray(res?.suggestions) ? res.suggestions : [];
-        this._push("bot", res?.reply || "…", false, applied.length ? this._roomTag(applied) : "");
+        this._push("bot", res?.reply || "…", false, {
+          applied: !!res?.applied, areas: applied, kind: lookKind(raw),
+          looks: res?.applied ? this._looks(res?.looks, applied) : [],
+        });
         if (applied.length) { this._focus = applied; this._renderAll(); }
         if (res?.applied) this._loadSuggestions();
       }
     } catch (err) {
       this._busy = false;
-      this._push("bot", this._errText(errorCode(err)), true);
+      this._push("bot", this._errText(errorCode(err)), true, { code: errorCode(err), retry: true });
     }
     this._renderMessages();
   }
@@ -1414,6 +1919,14 @@ class LightCompanionCard extends HTMLElement {
     this._elMic.setAttribute("aria-label", on ? t("micStop") : t("mic"));
     this._elMic.dataset.tip = on ? t("micStop") : t("mic");
     this._elInput.placeholder = on ? t("listening") : this._placeholder();
+    this._elOrbWrap.classList.toggle("listening", on);
+    this._voiceLevel(0);
+  }
+
+  /* How loud the microphone hears the user, 0..1: orb and button move with the voice. */
+  _voiceLevel(level) {
+    this._level = level ? Math.max(level, (this._level || 0) * 0.6) : 0; // rises at once, falls softly
+    this.style.setProperty("--voice", this._level.toFixed(2));
   }
 
   /* The Home Assistant app records audio natively: its Assist dialog works even where the
@@ -1560,6 +2073,10 @@ class LightCompanionCard extends HTMLElement {
       node = new AudioWorkletNode(ctx, "lc-pcm", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
       node.port.onmessage = (ev) => {
         if (audioDone) return;
+        const pcm = new Int16Array(ev.data);
+        let sum = 0;
+        for (let i = 0; i < pcm.length; i += 4) sum += pcm[i] * pcm[i];
+        this._voiceLevel(clamp(Math.sqrt(sum / Math.max(1, pcm.length / 4)) / 32768 * 7, 0.01, 1));
         if (handlerId === null) queue.push(ev.data);
         else { try { sendFrame(ev.data); } catch (_e) { /* noop */ } }
       };
@@ -1593,10 +2110,7 @@ class LightCompanionCard extends HTMLElement {
             const text = d.stt_output?.text;
             gotText = !!text;
             endAudio();
-            if (text) {
-              this._elInput.value = text;
-              this._send(text);
-            }
+            if (text) this._send(text);
             break;
           }
           case "error":
@@ -1633,6 +2147,7 @@ class LightCompanionCard extends HTMLElement {
       let txt = "";
       for (const r of e.results) { txt += r[0].transcript; if (r.isFinal) finalText = txt; }
       this._elInput.value = txt;
+      this._updateComposer();
     };
     rec.onerror = (e) => {
       const blocked = e?.error === "not-allowed" || e?.error === "service-not-allowed" || e?.error === "audio-capture";
@@ -1660,7 +2175,7 @@ class LightCompanionCard extends HTMLElement {
     const body = h("div", { class: "body" }, h("div", { class: "help", text: t("sLoading") }));
     const dialog = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": t("sTitle"), tabindex: "-1" },
       h("header", {}, h("h2", { text: t("sTitle") }),
-        h("button", { class: "iconbtn", type: "button", "aria-label": t("sClose"), onclick: () => this._closeSettings() }, icon("close"))),
+        h("button", { class: "iconbtn", type: "button", "aria-label": t("sClose"), "data-tip": t("sClose"), onclick: () => this._closeSettings() }, icon("close"))),
       body);
     const backdrop = h("div", { class: "backdrop", onmousedown: (e) => { if (e.target === backdrop) this._closeSettings(); } }, dialog);
     this._modalEl = backdrop;
@@ -1706,9 +2221,17 @@ class LightCompanionCard extends HTMLElement {
     const ro = !admin;
     const f = {}; // field refs
 
-    const field = (label, control, help, warn) => h("div", { class: "field" },
-      h("label", { text: label }, ), control,
-      help ? h("div", { class: "help", text: help }) : null, warn ? h("div", { class: "warn", text: warn }) : null);
+    let uid = 0;
+    // The label is tied to its control (for / id), so a click on it focuses the field.
+    const field = (label, control, help, warn) => {
+      const target = control.matches?.("input, select, textarea") ? control : control.querySelector?.("input, select, textarea");
+      const id = `lc-set-${++uid}`;
+      if (target) target.id = id;
+      return h("div", { class: "field-row" },
+        h("label", { text: label, for: target ? id : null }), control,
+        help ? h("div", { class: "help", text: help }) : null, warn ? h("div", { class: "warn", text: warn }) : null);
+    };
+    const sec = (title, glyph, ...rows) => h("section", { class: "sec" }, h("h3", {}, icon(glyph), h("span", { text: title })), rows);
     const select = (opts, val) => {
       const el = h("select", { disabled: ro });
       for (const [v, l] of opts) el.append(h("option", { value: v, text: l, selected: String(v) === String(val ?? "") }));
@@ -1786,13 +2309,13 @@ class LightCompanionCard extends HTMLElement {
       const area = h("textarea", { maxlength: 400, rows: 2, placeholder: t("sRoomNote"), disabled: ro });
       area.value = notes[a.area_id] || "";
       f.roomNotes[a.area_id] = area;
-      return h("div", { class: "field" }, h("label", { text: a.name || a.area_id }), area);
+      return field(a.name || a.area_id, area);
     });
 
     f.layout = h("textarea", { maxlength: 3000, rows: 5, placeholder: t("sLayoutPh"), "aria-label": t("sLayout"), disabled: ro });
     f.layout.value = s.home_layout || "";
 
-    const providerFields = h("div", { class: "field-group", style: "display:flex;flex-direction:column;gap:14px" });
+    const providerFields = h("div", { class: "group" });
     const fModel = field(t("sModel"), f.model);
     const fKey = field(t("sApiKey"), f.key, t("sApiKeyHelp"));
     const fAi = field(t("sAiTask"), f.aiTask);
@@ -1811,20 +2334,25 @@ class LightCompanionCard extends HTMLElement {
     const err = h("div", { class: "formerr", role: "alert" });
 
     const bodyEl = h("div", { class: "body" },
-      ro ? h("div", { class: "notice", style: "margin:0", text: t("sReadOnly") }) : null,
-      field(t("sProvider"), f.provider),
-      providerFields,
-      field(t("sCalls"), calls.wrap),
-      field(t("sRate"), rate.wrap),
-      h("div", { class: "field" }, checkRow(f.strobe, t("sStrobe")), h("div", { class: "warn", text: t("sStrobeWarn") })),
-      h("div", { class: "field" }, h("span", { class: "lbl", text: t("sExcluded") }), h("div", { class: "list" }, lightRows), h("div", { class: "help", text: t("sExcludedHelp") })),
-      field(t("sKeywords"), f.keywords, t("sKeywordsHelp")),
-      h("div", { class: "field" }, h("span", { class: "lbl", text: t("sSpecial") }), h("div", { class: "list" }, specialRows), h("div", { class: "help", text: t("sSpecialHelp") })),
-      h("div", { class: "field" }, h("span", { class: "lbl", text: t("sRoomNotes") }), h("div", { class: "help", text: t("sRoomNotesHelp") }), h("div", { class: "notes" }, noteRows)),
-      h("div", { class: "field" }, h("span", { class: "lbl", text: t("sLayout") }), h("div", { class: "help", text: t("sLayoutHelp") }), h("div", { class: "notes" }, f.layout)),
-      h("div", { class: "field" }, h("span", { class: "lbl", text: t("sPlayers") }), playerRows),
-      field(t("sDefaultArea"), f.defArea),
-      h("div", { class: "field" }, checkRow(f.panel, t("sPanel"))),
+      ro ? h("div", { class: "notice" }, icon("alert"), h("span", { text: t("sReadOnly") })) : null,
+      sec(t("secAi"), "spark",
+        field(t("sProvider"), f.provider),
+        providerFields,
+        field(t("sCalls"), calls.wrap)),
+      sec(t("secLights"), "bulb",
+        field(t("sRate"), rate.wrap),
+        h("div", { class: "field-row" }, checkRow(f.strobe, t("sStrobe")), h("div", { class: "warn", text: t("sStrobeWarn") })),
+        h("div", { class: "field-row" }, h("span", { class: "lbl", text: t("sExcluded") }), h("div", { class: "list" }, lightRows), h("div", { class: "help", text: t("sExcludedHelp") })),
+        field(t("sKeywords"), f.keywords, t("sKeywordsHelp")),
+        h("div", { class: "field-row" }, h("span", { class: "lbl", text: t("sSpecial") }), h("div", { class: "list" }, specialRows), h("div", { class: "help", text: t("sSpecialHelp") }))),
+      sec(t("secRooms"), "home",
+        field(t("sDefaultArea"), f.defArea),
+        h("div", { class: "field-row" }, h("span", { class: "lbl", text: t("sRoomNotes") }), h("div", { class: "help", text: t("sRoomNotesHelp") }), h("div", { class: "notes" }, noteRows)),
+        h("div", { class: "field-row" }, h("span", { class: "lbl", text: t("sLayout") }), h("div", { class: "help", text: t("sLayoutHelp") }), f.layout)),
+      playerRows.length ? sec(t("secMusic"), "music",
+        h("div", { class: "field-row" }, h("span", { class: "lbl", text: t("sPlayers") }), h("div", { class: "notes" }, playerRows))) : null,
+      sec(t("secDisplay"), "eye",
+        h("div", { class: "field-row" }, checkRow(f.panel, t("sPanel")))),
       err,
     );
 
