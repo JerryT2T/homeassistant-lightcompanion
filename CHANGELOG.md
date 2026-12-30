@@ -2,6 +2,33 @@
 
 All notable changes to Light Companion are documented in this file.
 
+## [1.6.0] — 2026-12-30
+
+### Added
+- "Now playing" tiles: every room where Light Companion runs shows its colors, pattern, brightness, the track it follows, the time left with a progress bar, and its own stop button. "Stop all" appears when several rooms run
+- An answer shows what it did: color swatches, pattern, brightness, duration and the rooms (chat result and history carry `looks`)
+- One-tap follow-ups under an answer: "A bit brighter", "A bit dimmer", "A bit warmer", and "Reset", which puts the lights back to how they were before Light Companion changed them, without an AI call. They show while what the answer started still runs. A follow-up is not learned as a suggestion and refines the wish music follow re-plans from instead of replacing it (`lightcompanion/chat` accepts `remember: false`)
+- "Try again" under a failed request
+- The light count opens the list of lights in focus with color and brightness; a tap on one opens Home Assistant's light dialog
+- A greeting by time of day with your first name, and an icon on every suggestion (suggestions carry the `key` of their phrase)
+- Arrow up in the empty input brings back your last message
+
+### Changed
+- New look of the card: a stage with a glowing orb in the color of the lights (a ring in the colors of the running effect, a spinner while the AI thinks, movement with your voice while it listens), a recessed chat with clearer bubbles, and one rounded input with the microphone and a round send button
+- On wide dashboards the stage is a column left of the chat; the sidebar panel uses the same layout
+- Thin line icons instead of filled ones
+- The send button is active only when there is something to send
+- Settings are grouped into AI, Lights, Rooms, Music and Display
+- The card is ready sooner: rooms and settings, then chat and suggestions load side by side. A placeholder is shown until then
+- The chat stays at its newest message when the card changes size
+- A full stage (list of lights open, several rooms running) scrolls by itself; the chat always keeps its room
+- Keyboard focus stays in the card when a button removes itself (stop, a follow-up, new chat, send)
+- The room in focus may take two lines; a name that is still cut short shows in full when you point at it
+
+### Fixed
+- Words spoken while another request is still running wait in the input instead of getting lost
+- A click beside the settings dialog returns the focus to the gear button
+
 ## [1.5.0] — 2026-12-29
 
 ### Added

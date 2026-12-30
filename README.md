@@ -1,6 +1,6 @@
 # Light Companion
 
-**Version: 1.5.0**
+**Version: 1.6.0**
 
 Home Assistant integration that turns chat or voice ("disco like the music, but dark colors") into a
 validated light plan and plays it with a local effect engine on the lights of your rooms. You just say
@@ -41,8 +41,15 @@ fullscreen: auto    # optional: auto (default), always or never
 The card is loaded automatically and shows up in the card picker. An optional sidebar panel
 ("Show sidebar panel" option) is hidden by default. The card is a chat only, without a room picker.
 
-Without a conversation the card is compact: a header with the number of lights that are on, a hint,
-up to three suggestions and the input. It grows with the chat.
+The card has two parts. The stage shows an orb in the color of your lights, the room in focus, how many
+lights are on (tap it for the list; a tap on a light opens its Home Assistant dialog) and one tile per
+room where Light Companion runs: colors, pattern, time left and a stop button. The chat sits below it,
+or beside it on a wide dashboard. Without a conversation the card is compact and grows with the chat.
+
+An answer shows what it did (colors, brightness, duration, rooms). Under it you can tap "A bit
+brighter", "A bit dimmer", "A bit warmer" or "Reset", which puts the lights back to how they were
+before Light Companion changed them, without an AI call. Arrow up in the empty input brings back your
+last message.
 
 - `appearance: theme` follows your Home Assistant theme. `appearance: glass` draws a translucent card
   with a thin line and an amber accent, for dashboards with a picture or a gradient behind the cards.

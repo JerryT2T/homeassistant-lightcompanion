@@ -661,6 +661,43 @@ def test_follow_music_is_tracked_per_room(home):
     assert set(p.status()["follow"]) == {"cinema", "kitchen"}
 
 
+def test_a_one_tap_follow_up_keeps_the_wish_the_music_follows(home):
+    async def go():
+        follow = {**GOOD, "rooms": ["kitchen"], "follow_music": True}
+        p, hass, client, _, mus = build(follow, follow, MUSIC_PLAN)
+        mus.current = track("u1")
+        await p.async_converse("Disco, aber dunkle Farben", "de", area_id="kitchen")
+        await p.async_converse("Etwas heller", "de", area_id="kitchen", follow_up=True)
+        mus.cb(track("u2", title="New Song"))
+        await settle(hass)
+        return client
+
+    task, instructions, _ = run(go()).calls[2]
+    assert task == planner_mod.TASK_MUSIC
+    assert "Disco, aber dunkle Farben" in instructions and "Etwas heller" in instructions
+
+
+def test_a_typed_wish_replaces_the_one_before_and_follow_ups_do_not_pile_up(home):
+    assert planner_mod._refined_wish("", "brighter") == "brighter"
+    wish = "disco"
+    for step in ("a", "b", "c", "d"):
+        wish = planner_mod._refined_wish(wish, step)
+    assert wish.split("\n") == ["disco", "b", "c", "d"]
+
+    async def go():
+        follow = {**GOOD, "rooms": ["kitchen"], "follow_music": True}
+        p, hass, client, _, mus = build(follow, follow, MUSIC_PLAN)
+        mus.current = track("u1")
+        await p.async_converse("Disco, aber dunkle Farben", "de", area_id="kitchen")
+        await p.async_converse("Jetzt lieber Strand", "de", area_id="kitchen")
+        mus.cb(track("u2", title="New Song"))
+        await settle(hass)
+        return client
+
+    instructions = run(go()).calls[2][1]
+    assert "Jetzt lieber Strand" in instructions and "dunkle Farben" not in instructions
+
+
 # --- conversation memory, questions, context ---
 
 
@@ -680,6 +717,33 @@ def test_follow_up_sees_the_conversation_and_keeps_the_rooms(home):
     # "brighter" without a color keeps the look that is running in the kitchen.
     assert engine.applied[1][1].palette == ((255, 120, 0),)
     assert engine.applied[1][1].brightness_pct == 90
+
+
+def test_the_answer_carries_the_look_of_every_room_and_history_keeps_it(home):
+    p, _, _, _, _ = build({**GOOD, "rooms": ["cinema", "kitchen"], "duration_min": 30})
+    res = run(p.async_converse("gemütlich in Kino und Küche", "de", conversation="c"))
+    assert [look["area"] for look in res.looks] == ["cinema", "kitchen"]
+    assert res.looks[0] == {
+        "area": "cinema",
+        "action": "apply",
+        "duration_min": 30,
+        "palette": [[255, 120, 0]],
+        "color_temp_kelvin": None,
+        "brightness_pct": 40,
+        "pattern": "breathe",
+        "follow_music": False,
+    }
+    assert p.history("c")[0]["looks"] == list(res.looks)
+
+
+def test_a_question_or_a_failed_plan_has_no_look(home):
+    ghost = {**GOOD, "rooms": ["kitchen"], "targets": ["light.ghost"]}
+    p, _, _, _, _ = build({"action": "none", "reply": "Welcher Raum?"}, ghost)
+    asked = run(p.async_converse("mach es gemütlich", "de", conversation="c"))
+    assert not asked.applied and asked.looks == ()
+    failed = run(p.async_converse("küche rot", "de", conversation="c"))
+    assert failed.error and failed.looks == ()
+    assert [turn["looks"] for turn in p.history("c")] == [[], []]
 
 
 def test_conversations_do_not_leak_into_each_other_and_can_be_reset(home):

@@ -102,9 +102,13 @@ class Situation:
 class Suggestion:
     text: str
     kind: str  # "favorite" or "context"
+    key: str = ""  # the phrase key of a context suggestion; the card picks its icon by it
 
     def as_dict(self) -> dict[str, str]:
-        return {"text": self.text, "kind": self.kind}
+        out = {"text": self.text, "kind": self.kind}
+        if self.key:
+            out["key"] = self.key
+        return out
 
 
 def _lang(language: str | None) -> str:
@@ -180,16 +184,16 @@ def build_suggestions(
     out: list[Suggestion] = []
     seen: set[str] = set()
 
-    def add(text: str, kind: str) -> None:
+    def add(text: str, kind: str, phrase: str = "") -> None:
         key = text.casefold()
         if text and key not in seen and len(out) < limit:
             seen.add(key)
-            out.append(Suggestion(text, kind))
+            out.append(Suggestion(text, kind, phrase))
 
     for text in list(favorites)[:MAX_FAVORITES_SHOWN]:
         add(text, "favorite")
     for key in context_keys(situation):
-        add(phrases[key], "context")
+        add(phrases[key], "context", key)
     return out
 
 

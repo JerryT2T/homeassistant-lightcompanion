@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from homeassistant.core import Context, HomeAssistant, ServiceCall
+from homeassistant.core import Context, Event, HomeAssistant, ServiceCall, callback
 
 from custom_components.lightcompanion import engine as engine_mod
 from custom_components.lightcompanion.engine import (
@@ -407,8 +407,14 @@ async def test_listeners_and_last_plan(hass: HomeAssistant, env: Env) -> None:
 async def test_bus_events(hass: HomeAssistant, env: Env) -> None:
     set_on(hass, "light.a")
     events: list[tuple[str, dict]] = []
+
+    # In the event loop, not in an executor thread: the order of the events is what is tested.
+    @callback
+    def record(event: Event) -> None:
+        events.append((event.event_type, dict(event.data)))
+
     for name in (EVENT_EFFECT_STARTED, EVENT_EFFECT_STOPPED, EVENT_EFFECT_SKIPPED):
-        hass.bus.async_listen(name, lambda e: events.append((e.event_type, dict(e.data))))
+        hass.bus.async_listen(name, record)
     eng = EffectEngine(hass, make_settings())
     light = [make_light("light.a")]
     await eng.async_apply("living", make_plan(), light, source="chat")

@@ -565,3 +565,29 @@ Supersedes the room selection of 1.2 and the "unknown target → error" rule abo
 * **Dry run**: `lightcompanion/chat` accepts `dry_run: true`: the answer is
   planned, validated and remembered, but no light is touched (`applied` stays
   false, `plan` and `areas` show what would happen).
+
+## Addendum E — the card as stage and chat (1.6)
+
+* **Looks**: `LightPlan.look()` is what a card draws for one room: `action`,
+  `duration_min` and, for `apply`, `palette` (at most `MAX_LOOK_COLORS`),
+  `color_temp_kelvin`, `brightness_pct`, `pattern`, `follow_music`.
+  `ChatResult.looks` holds one entry per planned room (`area` + look); the
+  conversation memory keeps them, so `lightcompanion/history` turns carry
+  `looks` too. A card before 1.6 ignores the field.
+* **WebSocket**: `lightcompanion/chat` accepts `remember: false` for one-tap
+  follow-ups: the text is not recorded as a quick suggestion, and the planner
+  (`async_converse(follow_up=True)`) adds it to the wish of its rooms instead
+  of replacing it (at most `MAX_WISH_FOLLOW_UPS` kept), so music follow keeps
+  re-planning from the wish it belongs to. Context suggestions
+  of `lightcompanion/suggestions` carry `key`, the phrase key in
+  `suggest.PHRASES`; the card picks the icon by it.
+* **Card**: the stage (orb, room in focus, light count with the list of lights,
+  one tile per running room from `engine.status()`) and the chat. Tiles are
+  rebuilt only when what runs changes; time left and progress follow every
+  status push. Follow-ups show only while a room of the answer still runs;
+  "brighter", "dimmer" and "warmer" also need an answer younger than the
+  conversation memory. "Reset" calls `lightcompanion/stop` for the rooms of
+  that answer that still run, which restores the snapshot. A redraw keeps the
+  focus on the control with the same label (`_holdFocus`). A card
+  talking to a backend before 1.6 retries a chat without `remember` when the
+  schema refuses it, and shows only the room names under an answer.

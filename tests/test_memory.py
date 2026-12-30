@@ -38,6 +38,16 @@ def test_turns_are_kept_in_order_per_conversation():
     assert s.turns("c") == [] and s.turns(None) == []
 
 
+def test_a_turn_keeps_the_looks_it_applied():
+    s, _ = store()
+    look = {"area": "living", "action": "apply", "palette": [[255, 120, 0]], "brightness_pct": 40}
+    s.add("a", user="cozy", reply="Done", rooms=("living",), outcome="applied", looks=(look,))
+    s.add("a", user="thanks", reply="Sure")
+    first, second = (t.as_dict() for t in s.turns("a"))
+    assert first["looks"] == [look] and first["looks"][0] is not look
+    assert second["looks"] == []
+
+
 def test_conversation_is_forgotten_after_the_idle_time():
     s, clock = store(ttl_s=600)
     s.add("a", user="cozy", reply="Done")

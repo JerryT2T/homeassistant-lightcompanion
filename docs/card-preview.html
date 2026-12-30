@@ -116,7 +116,7 @@ const hass = {
       case "lightcompanion/chat": {
         used++;
         const remember = (res, rooms = []) => {
-          turns.push({ user: msg.text, reply: res.reply, rooms, outcome: res.error ? "failed" : res.applied ? "applied" : res.suggestions?.length ? "asked" : "talk", suggestions: res.suggestions || [] });
+          turns.push({ at: Date.now() / 1000, user: msg.text, reply: res.reply, rooms, outcome: res.error ? "failed" : res.applied ? "applied" : res.suggestions?.length ? "asked" : "talk", suggestions: res.suggestions || [] });
           if (rooms.length) lastRooms = rooms;
           return res;
         };

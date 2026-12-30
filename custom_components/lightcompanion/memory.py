@@ -34,6 +34,7 @@ class Turn:
     did: str = ""
     outcome: str = OUTCOME_TALK
     suggestions: tuple[str, ...] = ()
+    looks: tuple[dict[str, Any], ...] = ()  # per room, what the card draws under the answer
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -44,6 +45,7 @@ class Turn:
             "did": self.did,
             "outcome": self.outcome,
             "suggestions": list(self.suggestions),
+            "looks": [dict(look) for look in self.looks],
         }
 
 
@@ -89,6 +91,7 @@ class ConversationStore:
         did: str = "",
         outcome: str = OUTCOME_TALK,
         suggestions: tuple[str, ...] = (),
+        looks: tuple[dict[str, Any], ...] = (),
     ) -> None:
         if not key:
             return
@@ -102,6 +105,7 @@ class ConversationStore:
                 did=did[:MAX_TEXT],
                 outcome=outcome,
                 suggestions=tuple(suggestions),
+                looks=tuple(looks),
             )
         )
         self._data[key] = turns[-self._max_turns :]
